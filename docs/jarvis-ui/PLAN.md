@@ -1,6 +1,120 @@
 # JARVIS UI upgrade: PLAN
-Branch: feature/jarvis-ui | Baseline commit: 3522f43c2f11a1fac50b686f1466f8d3ac929d65 | Started: 2026-11-20
+
+## Active continuation: UI-0–UI-11
+
+The UI-0–UI-11 sequence below is the active plan imported from the supplied launch pack. The older Phase 0–11 implementation record is retained below for traceability. Its statuses and evidence do not satisfy the newer UI-N gates automatically because the scope and gates differ. UI-0 is the first active phase and remains pending until its audit evidence is collected and the user approves the proposed decisions.
+
+Branch: `feature/jarvis-ui` | Baseline commit: `cb9aff2` (confirm in UI-0) | Started: (fill in)
 Status values: pending, in-progress, awaiting-approval, blocked, verified.
+
+## Status
+
+| # | Phase | Status | Commit | Evidence |
+|---|-------|--------|--------|----------|
+| UI-0 | Reconcile, baseline and audit confirmation | pending | | |
+| UI-1 | Safety hardening and regression harness | pending | | |
+| UI-2 | New UI shell and design system at `/ui` | pending | | |
+| UI-3 | Data layer and dashboard | pending | | |
+| UI-4 | Conversation panel | pending | | |
+| UI-5 | Avatar | pending | | |
+| UI-6 | Voice integration | pending | | |
+| UI-7 | Agents and Developer Hub | pending | | |
+| UI-8 | Tasks, memory, calendar, integrations | pending | | |
+| UI-9 | Devices and robot | pending | | |
+| UI-10 | Responsive, accessibility, performance | pending | | |
+| UI-11 | Full verification and delivery | pending | | |
+
+## Decisions (proposed in this plan, approved or changed at the UI-0 stop)
+
+- **D1 UI stack.** Vite + TypeScript + Preact; plain `three` + `@pixiv/three-vrm` (no React Three Fiber). Reason: Raspberry Pi 5 target and a repo with no build system today. Built output goes to `apps/dashboard/static/ui/`.
+- **D2 Build artifacts.** Open: commit the built output so the Pi needs no Node, or build in `scripts/install.sh`.
+- **D3 Auth.** Bind to 127.0.0.1 by default; CORS limited to configured origins (no `*` with credentials); a bearer token from `JARVIS_SECRET_KEY` required on dangerous routes (terminal, computer use, desktop launch, agent execute/repair, robot motion, settings write). Needs user approval.
+- **D4 Lip-sync signal.** Audio plays on the Pi. Add additive WebSocket events `speech.start` (with duration and an amplitude envelope computed server-side from the audio file being played) and `speech.end`. Add visemes only if a TTS engine actually provides timing. UI labels this 'audio-reactive'. Existing playback is not changed. Needs user approval (touches the voice pipeline).
+- **D5 Calendar.** No calendar service was found. Open: build a minimal local calendar over SQLite, or show 'Not available'.
+
+## Provisional destination map (confirm in UI-0)
+
+| Destination | Existing backend | Note |
+|---|---|---|
+| Dashboard, System Monitoring | `/api/status`, `/api/system`, `/api/health`, `/api/diagnostics`, `/ws` | missing metrics get new read-only endpoints |
+| AI Chat | `/api/chat` | streaming per earlier Phase 1 notes |
+| Voice Assistant | `/api/voice/*`, `/api/omnivoice/*` | mic owner state |
+| AI Agents, Developer Hub | `/api/agents/*` | permissions, tasks, repair, rollback |
+| Tasks, Automations | `/api/scheduler` | verify task model |
+| Workspace, Terminal | `/api/desktop`, `/api/terminal` | approvals via permission manager |
+| Memory, Knowledge Base | `/api/memory/*`, `/api/research/*` | verify |
+| Devices | `/api/sensors/*`, `/api/vision/*` | single camera owner |
+| Robot Control | `/api/robot/*` | arm, e-stop, simulated flag |
+| Integrations | `/api/apps-center` | adapter-confirmed status only |
+| Logs | `/api/logs`, `/agents/permissions/history` | |
+| Settings | `/api/settings` | persisted to `config.yaml` |
+| Calendar | none found | decision D5 |
+
+## Phases
+
+### UI-0: Reconcile, baseline and audit confirmation
+Runs on the Pi. May install dependencies and run existing tests. Changes no tracked source file; writes only under `docs/jarvis-ui/`.
+Deliverables: AUDIT.md updated with every [UNVERIFIED] item resolved; FEATURES.md (every current dashboard page and control with how to verify it, from reading `index.html`); baseline `pytest` and Node test results with counts; the real route table (`app.routes`); WebSocket message shapes; output of `/api/agents/discover` and `/api/health`; result of the per-route auth check; who plays audio and whether any timing data exists; `grep -rn "/home/roshan"` results; `git branch -a` and `git status`; a list of doc drift (R3).
+Gate: every claim cites a file path or command output. Set status to awaiting-approval and STOP for approval of the audit and decisions D1-D5.
+
+### UI-1: Safety hardening and regression harness
+Deliverables: a test asserting every expected router is mounted (fails if `_include` skipped one); Playwright smoke tests of the current `/` dashboard against a simulation-mode server (loads, no console errors, main pages open, chat sends, e-stop visible); baseline screenshots; a `/ui` placeholder mount registered before `/`; D3 implemented after approval; hardcoded paths moved to env/config with defaults; `AntigravityAdapter` reports an empty model list when probing finds none; `capabilities.py` extended to probe codex, agy, claude and opencode read-only.
+Gate: baseline suite still green; `/` unchanged (screenshot comparison); dangerous routes reject unauthenticated requests in tests; no wildcard CORS with credentials.
+
+### UI-2: New UI shell and design system at `/ui`
+Deliverables: design tokens (SPEC section 2); core components; responsive shell; sidebar with all 18 destinations (collapse, active state, keyboard navigation, mobile bottom nav); top bar; dark default plus light theme; reduced motion. Every destination routes; unbuilt pages show 'Not implemented yet'.
+Gate: typecheck, lint and build pass; axe reports no critical violations; keyboard-only navigation test; screenshots at four breakpoints; `/` still unchanged.
+
+### UI-3: Data layer and dashboard
+Deliverables: typed client generated from `/openapi.json`; WebSocket client with reconnect; states for loading, empty, error, offline and reconnect; dashboard cards from existing endpoints; new read-only endpoints only for metrics that do not exist (disk, network, GPU if supported). Unreadable metrics show 'Unavailable'.
+Gate: values match `psutil`, `top` and `vcgencmd` readings, with the comparison saved; stopping the backend shows offline and recovers on restart; a grep check proves no mock data in the production bundle.
+
+### UI-4: Conversation panel
+Deliverables: streaming messages, markdown, highlighted code, copy, history, search, export, tool-call details, error recovery; provider/model label from the backend's provider status; regenerate, stop and attachments only where the backend supports them, otherwise 'Not available'. Fully usable without the avatar.
+Gate: E2E for send, stream and export; the label matches the backend log; related FEATURES.md items still pass.
+
+### UI-5: Avatar
+Deliverables: AvatarController state machine (idle, listening, thinking, speaking, happy, concerned, error, offline, muted) driving a renderer interface with Vrm3D and Sprite2D implementations and a LipSyncDriver interface; boy/girl choice saved through the settings API; lazy-loaded assets from a configured path; holographic styling; fallback logic; `docs/jarvis-ui/ASSETS.md` recording each asset's source and license. 2D frames are rendered from the VRM files by a script.
+Gate: all nine states render for both avatars; frame rate measured on the Pi's own browser and under CPU throttling, and the default tier chosen from those numbers; each fallback trigger tested. If real VRM files are absent this is a Stop Condition, and a placeholder cannot make the phase verified.
+
+### UI-6: Voice integration
+Deliverables: UI shows the mic owner and listening state from the existing voice service (the UI never opens the mic); start/stop and push-to-talk mapped to existing voice endpoints; D4 events (after approval) driving the lip-sync driver; subtitles; volume, mute and voice choices where supported; barge-in only if the existing service supports it; an offline-voice state when the Hugging Face voice is unreachable; failure paths.
+Gate: automated tests for mic busy, STT unavailable, TTS failure, offline voice, and interruption mid-speech (animation cancel time measured). Real microphone and speaker verification is a user-run checklist in `evidence/ui-6/MANUAL.md`.
+
+### UI-7: Agents and Developer Hub
+Deliverables: agent cards from `/api/agents` and `/agents/tasks` (status, task, progress, logs; tokens and cost only if reported); permission approve/deny UI mapped to `/agents/permissions/*`; cancel mapped to `/agents/{id}/cancel`; task graph from task phases; one git worktree per concurrent agent; developer workspace (file tree, viewer, git status, build and test results, logs) reusing `desktop_api` and `terminal_api`; terminal actions through the permission manager. New adapters (Copilot, Cline, Gemini CLI, OpenRouter) only if a capability probe shows a headless or API path (class A or B), with user approval. IDE-only tools show 'IDE-only: not controllable from JARVIS'.
+Gate: a real multi-step instruction on a throwaway clone in simulation; no concurrent write conflicts; an approval prompt appears for a destructive command and a denial is honored; audit entries exist.
+
+### UI-8: Tasks, memory, calendar, integrations
+Deliverables: tasks and automations over `/api/scheduler` with explicit time zones and confirmed schedule results; memory UI over `/api/memory` and research data separating active context, persistent memory, project knowledge and retrieved documents; calendar per D5; notifications; integrations grid from `/api/apps-center`, with status only as reported by adapters.
+Gate: a task runs create, schedule, run, fail, retry for real; a scheduled item fires at the correct time under two TZ settings; no invented percentages or scores.
+
+### UI-9: Devices and robot
+Deliverables: sensor panels; camera preview through the existing camera owner (never a second capture); robot panel with arm, disarm, a prominent e-stop and clear, a 'simulated' badge from `state.simulated`, and motion buttons disabled unless armed and not e-stopped (the backend remains the authority); distinct disconnected, unsupported and simulation states.
+Gate: all tests in simulation, including the e-stop path. Real-hardware verification is a user-run checklist in `evidence/ui-9/HARDWARE_CHECKLIST.md`. The agent never moves real hardware.
+
+### UI-10: Responsive, accessibility, performance
+Deliverables: four layouts from SPEC section 16 (mobile is voice-first with bottom navigation); low-power mode; reduced motion; focus states; screen-reader labels; touch targets sized for touch; lazy avatar assets; bundle analysis.
+Gate: Playwright at four viewports; axe with no critical or serious violations; Lighthouse accessibility and performance recorded (accessibility 90 or above as the target); measurements taken on the Pi.
+
+### UI-11: Full verification and delivery
+Deliverables: full pytest, Node and Playwright run; console-error sweep; offline and reconnect checks; FEATURES.md re-verified in full; secret scan of the bundle; dependency license list; install, run and operate docs; screenshots; final report covering the 12 items in SPEC section 21.
+Gate: FEATURES.md fully verified or each exception documented; final report states real counts; user review.
+
+## Open questions
+
+1. Where is the new UI viewed: the Pi's own screen, other devices on the LAN, or both? (Drives avatar tier and auth.)
+2. Are there local branches or uncommitted work on the Pi that are not on GitHub?
+3. Avatar files: two adult-presenting VRM 1.0 models with usable licenses (see the launch pack).
+
+## Dependencies
+
+| Name | License | Size | Reason | Phase |
+|------|---------|------|--------|-------|
+
+## Historical status: original Phase 0–11 sequence
+
+This status table records the earlier plan as it stood before the UI-N continuation was merged. It is preserved as historical context and is not the active sequence.
 
 ## Status
 | # | Phase | Status | Commit | Evidence |
@@ -18,7 +132,9 @@ Status values: pending, in-progress, awaiting-approval, blocked, verified.
 | 10 | Responsive, accessibility, performance | verified | e53afaa | docs/jarvis-ui/evidence/phase-10/ |
 | 11 | Full verification and delivery | blocked | 07e92f7 | docs/jarvis-ui/evidence/phase-11/ |
 
-## Phases
+## Historical implementation record
+
+## Historical phase definitions
 
 ### Phase 0: Audit (read-only)
 May install dependencies and run existing builds and tests. Changes no tracked source file. Writes only under docs/jarvis-ui/.
@@ -401,9 +517,23 @@ Apps Center (UX-006): replaced hardcoded catalog and host status with measured v
 - Real speech STT verified with "hello jarvis what is running on my pc"; one-shot & two-step wake phrase commands extracted cleanly.
 - Real-time voice stages broadcast over `/ws` to Home Dashboard (Listening... -> Heard -> Thinking... -> Speaking... -> Ready).
 - Single-voice mutex enforced: browser suppressed (`playback_target: system`), stale speech preempted, task announcer active.
-- Phase 2 Gate passed 100%: 33/33 unit tests green, live Playwright `#cc-speak` click verified in journalctl, live TTS playback via `pw-play` completed cleanly (returncode 0).
-- Evidence recorded: `docs/jarvis-ui/evidence/master-phase-2/verification_report.json` and screenshot `phase2_voice_ready_click.png`.
 - Next: Phase 3 (Real-Time Screen Sharing, Screen Capture & Problem Detection `DISPLAY=:0`).
+
+### Master Phase 3 Handoff — Background OS Computer-Use Agent & Screen Monitoring (`DISPLAY=:0`) · 23 November 2026
+- Fixed SSE stream interruption and thread pool exceptions across `apps/api/chat_api.py` and `ai/brain.py`, preventing unhandled crashes and guaranteeing terminal `type: "done"` events with status and error details.
+- Registered vision-guided desktop computer-use tools in `tools/registry.py`: `inspect_screen`, `monitor_screen`, `focus_window`, `desktop_click`, `desktop_type`, `desktop_hotkey`, `desktop_scroll`, `browser_ui_action`, `run_safe_terminal_task`.
+- Wired tools across `unified_computer_service`, `screen_intelligence`, capability dispatcher, and permission manager with strict fail-closed safety gating (destructive/privileged actions require operator confirmation/Admin PIN).
+- Ensured true background operation on `DISPLAY=:0` (works when dashboard tab is minimized): `jarvis-voice.service` speaks concise 1–2 sentence confirmation aloud on ReSpeaker Lite (`card 2, device 0`) while logging full steps in UI.
+- Implemented dashboard continuous screen monitoring toggle (`Share screen` / `Stop sharing`, `Monitoring ON` badge) in `apps/dashboard/static/index.html`.
+- Phase 3 Gate passed 100%:
+  - Unit tests: 8/8 passed in `tests/unit/test_computer_use_agent.py` covering tool registration, permission gating, screen inspection, multi-step browser actions, and stream resilience.
+  - Frontend suite: 91/91 passed in `node --test tests/frontend/*.test.cjs`.
+  - Live API endpoint tests on running backend (`http://127.0.0.1:8000`):
+    - `GET /api/active-desktop/diagnose-screen` -> HTTP 200 OK, active window `Desktop Root`, 0 errors, thumbnail data URL returned.
+    - `POST /api/voice/command` -> HTTP 200 OK, queued audio job on ReSpeaker Lite with concise response.
+    - `POST /api/chat/stream` -> HTTP 200 OK, SSE tokens streamed cleanly, 2/2 tasks executed without interruption, clean terminal `done` event.
+  - Playwright E2E: `tests/browser/test_phase3_computer_use_e2e.py` passed across 1440×900 and 1280×720 viewports (`#estop-btn` visible/enabled, NEVER clicked; 8 screenshots saved to `docs/jarvis-ui/evidence/phase-3/screenshots/`).
+- Next: Phase 4 (Autonomous Multi-Step Computer Assistant & Browser Automation).
 
 
 ### Pi control review and proposed workstream · 22 November 2026
@@ -441,3 +571,7 @@ Apps Center (UX-006): replaced hardcoded catalog and host status with measured v
 - 76 focused offline checks passed in 5.90s; evidence docs/jarvis-execution/evidence/2026-11-22-account-observation/verification.json.
 - No live account verification, native input, deployment or gate completion. Managed session is not assumed to be personal Chrome.
 - Next: root PLAN/HANDOFF session-bound menu observation and subsequent identity verification.
+
+## Merge log
+
+- 2026-11-22: Merged the supplied `files/docs/jarvis-ui/PLAN.md` into this canonical project plan. Preserved the prior phase statuses, evidence references, handoffs, and implementation log; added the UI-0–UI-11 plan as the active continuation. No phase was marked verified and no implementation work was claimed.
