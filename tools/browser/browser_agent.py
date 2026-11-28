@@ -104,6 +104,7 @@ class BrowserAgent:
         args = [bin_path]
         if is_chrome:
             args.append("--autoplay-policy=no-user-gesture-required")
+            args.append("--ozone-platform=x11")
         if new_window:
             args.append("--new-window")
         args.append(clean_url)

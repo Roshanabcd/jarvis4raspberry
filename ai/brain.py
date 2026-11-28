@@ -570,7 +570,7 @@ class JARVISBrain:
             from ai.capabilities.models import CapabilityInvocationRequest
             cap_router = get_capability_router()
             cap_match = cap_router.route(user_message, user_role=role)
-            if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "document-qa", "research-assistant")):
+            if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "youtube-controller", "document-qa", "research-assistant")):
                 yield {
                     "type": "start",
                     "request_id": request_id,
@@ -1009,7 +1009,7 @@ class JARVISBrain:
                 from ai.capabilities.models import CapabilityInvocationRequest
                 cap_router = get_capability_router()
                 cap_match = cap_router.route(user_message, user_role=role)
-                if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "document-qa", "research-assistant")):
+                if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "youtube-controller", "document-qa", "research-assistant")):
                     if on_progress:
                         try:
                             on_progress({"type": "progress", "stage": "capability_execution", "detail": f"Routing to {cap_match.capability_id}"})

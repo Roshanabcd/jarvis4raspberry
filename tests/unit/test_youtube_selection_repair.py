@@ -85,7 +85,8 @@ class TestYouTubeControllerCore:
     def test_select_option_2_opens_in_chrome_and_verifies(self, populated_controller):
         """Selecting option 2 opens exact URL in Google Chrome with verified playback."""
         with patch("tools.browser.browser_agent.browser_agent.open_url", return_value={"status": "ok", "pid": 12345}), \
-             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x123", "title": "Insidious"}]):
+             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x123", "title": "Insidious"}]), \
+             patch("tools.media.audio_stream_manager.audio_stream_manager.list_active_streams", return_value=[{"name": "google-chrome", "direction": "playback", "active": True}]):
             res = populated_controller.select_and_play(index=2, browser="chrome")
 
         assert res["status"] == "ok"
@@ -97,6 +98,25 @@ class TestYouTubeControllerCore:
         assert res["url"] == "https://www.youtube.com/watch?v=vid_002"
         assert res["autoplay"] is True
         assert res["verification"]["verified"] is True
+
+    def test_search_and_play_one_shot(self, clean_controller):
+        """search_and_play searches and immediately plays the requested option."""
+        mock_videos = [
+            YouTubeVideo(1, "vid_tu1", "Tu Thodi Der - Official Song", "T-Series", "https://www.youtube.com/watch?v=vid_tu1", "4:30"),
+            YouTubeVideo(2, "vid_tu2", "Thed Ja - Acoustic Version", "IndieArtist", "https://www.youtube.com/watch?v=vid_tu2", "3:50"),
+        ]
+        with patch.object(clean_controller, "_extract_youtube_videos", return_value=mock_videos), \
+             patch("tools.browser.browser_agent.browser_agent.open_url", return_value={"status": "ok", "pid": 12345}), \
+             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x123", "title": "Tu Thodi Der"}]), \
+             patch("tools.media.audio_stream_manager.audio_stream_manager.list_active_streams", return_value=[{"name": "google-chrome", "direction": "playback", "active": True}]):
+            res = clean_controller.search_and_play("tu thodi der or thed ja song", option=1, browser="chrome")
+
+        assert res["status"] == "ok"
+        assert res["state"] == STATE_PLAYING_VERIFIED
+        assert res["rank"] == 1
+        assert res["video_id"] == "vid_tu1"
+        assert res["title"] == "Tu Thodi Der - Official Song"
+        assert res["url"] == "https://www.youtube.com/watch?v=vid_tu1"
 
     def test_out_of_bounds_selection_returns_honest_error(self, populated_controller):
         """Selecting an invalid index returns honest error without guessing or substituting."""
@@ -159,7 +179,8 @@ class TestYouTubeControllerCore:
     def test_select_by_title_match(self, populated_controller):
         """Selecting by keywords from the title resolves to the correct video."""
         with patch("tools.browser.browser_agent.browser_agent.open_url", return_value={"status": "ok", "pid": 12345}), \
-             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x123", "title": "Hereditary"}]):
+             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x123", "title": "Hereditary"}]), \
+             patch("tools.media.audio_stream_manager.audio_stream_manager.list_active_streams", return_value=[{"name": "google-chrome", "direction": "playback", "active": True}]):
             res = populated_controller.select_and_play(title_query="Hereditary Explained", browser="chrome")
 
         assert res["status"] == "ok"
@@ -256,7 +277,8 @@ class TestLocalEngineIntentAndNaturalLanguage:
 
         # User selects: "Play the first horror movie in YouTube"
         with patch("tools.browser.browser_agent.browser_agent.open_url", return_value={"status": "ok", "pid": 11111}), \
-             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0xabc", "title": "The Nun 2"}]):
+             patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0xabc", "title": "The Nun 2"}]), \
+             patch("tools.media.audio_stream_manager.audio_stream_manager.list_active_streams", return_value=[{"name": "google-chrome", "direction": "playback", "active": True}]):
             resp2 = engine.respond("Play the first horror movie in YouTube")
 
         assert "Now playing option #1" in resp2["response"]
@@ -309,7 +331,8 @@ class TestYouTubeRestApi:
 
             # 3. Select option 1
             with patch("tools.browser.browser_agent.browser_agent.open_url", return_value={"status": "ok", "pid": 9999}), \
-                 patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x1", "title": "Test Horror 1"}]):
+                 patch("tools.browser.browser_agent.browser_agent.find_browser_windows", return_value=[{"window_id": "0x1", "title": "Test Horror 1"}]), \
+                 patch("tools.media.audio_stream_manager.audio_stream_manager.list_active_streams", return_value=[{"name": "google-chrome", "direction": "playback", "active": True}]):
                 r_sel = client.post("/api/browser/youtube/select", json={"index": 1, "browser": "chrome"})
                 assert r_sel.status_code == 200
                 d_sel = r_sel.json()

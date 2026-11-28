@@ -131,19 +131,123 @@ class AutonomousCapabilityRouter:
                 rationale="Read visible labels in the managed browser without selecting an account.",
             )
 
-        # A. YouTube Video Summarizer
+        # A. YouTube Video Summarizer (Strict Separation: explicit summary/transcript/explain requests only)
+        is_summary_request = bool(re.search(
+            r"\b(?:summarize|summary|transcript|transcribe|chapters|explain|breakdown|analyze|analysis)\b",
+            text,
+            re.I,
+        ))
         url_match = _URL_REGEX.search(raw_text)
         yt_url = url_match.group(0) if url_match and ("youtube.com" in url_match.group(0) or "youtu.be" in url_match.group(0)) else None
 
-        if yt_url or re.search(r"\b(?:youtube|yt)\b", text, re.I):
-            if any(w in text.lower() for w in ("summarize", "transcript", "explain", "breakdown", "watch", "tell me about", "play")):
+        if is_summary_request and (yt_url or re.search(r"\b(?:youtube|yt|video|clip)\b", text, re.I)):
+            return CapabilityIntentMatch(
+                capability_id="youtube-summarizer",
+                action_id="summarize_video",
+                confidence=0.92,
+                extracted_parameters={"url": yt_url} if yt_url else {},
+                matched_pattern="youtube_summarize",
+                rationale="Detected explicit YouTube video summarization intent.",
+            )
+        elif yt_url and not any(w in text.lower() for w in ("play", "watch", "open", "listen", "start", "run")):
+            return CapabilityIntentMatch(
+                capability_id="youtube-summarizer",
+                action_id="summarize_video",
+                confidence=0.90,
+                extracted_parameters={"url": yt_url},
+                matched_pattern="youtube_summarize_url",
+                rationale="Detected YouTube URL without playback command, defaulting to summarizer.",
+            )
+
+        # A2. YouTube Media Controller (Play, Search, Option Selection, Playback Controls)
+        # 1. Pause / Resume
+        if re.search(r"\b(?:pause|stop)\s+(?:the\s+)?(?:youtube|video|song|playback|music)\b", text, re.I):
+            return CapabilityIntentMatch(
+                capability_id="youtube-controller",
+                action_id="pause",
+                confidence=0.95,
+                extracted_parameters={},
+                matched_pattern="youtube_pause",
+                rationale="Detected YouTube playback pause command.",
+            )
+        if re.search(r"\b(?:resume|unpause)\s+(?:the\s+)?(?:youtube|video|song|playback|music)\b", text, re.I):
+            return CapabilityIntentMatch(
+                capability_id="youtube-controller",
+                action_id="resume",
+                confidence=0.95,
+                extracted_parameters={},
+                matched_pattern="youtube_resume",
+                rationale="Detected YouTube playback resume command.",
+            )
+
+        # 2. Select and play option from previous search ('play option 1', 'play the option 1 video', 'play option 2')
+        is_one_shot_search_play = bool(
+            re.search(r"\b(?:first\s+you\s+search|search\s+and\s+play|first\s+search)\b", text, re.I)
+            or (re.search(r"\b(?:play|open)\b", text, re.I) and re.search(r"\b(?:song|music|track)\b", text, re.I))
+            or (re.search(r"\b(?:on|in)\s+youtube\b", text, re.I) and re.search(r"\b(?:song|video|music)\b", text, re.I))
+        )
+
+        m_sel = re.search(r"\b(?:play|open|choose|select)\s+(?:the\s+)?option\s+(\d+)(?:\s+video)?\b", text, re.I) or \
+                re.search(r"\b(?:play|open)\s+(?:the\s+)?(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s+(?:video|option|result)(?:\s+in\s+youtube)?\b", text, re.I)
+
+        if m_sel and not is_one_shot_search_play and not re.search(r"\b(?:on|in)\s+youtube\s+for\b", text, re.I):
+            ord_map = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+            raw_target = (m_sel.group(1) or "").lower()
+            opt_idx = int(raw_target) if raw_target.isdigit() else ord_map.get(raw_target, 1)
+            return CapabilityIntentMatch(
+                capability_id="youtube-controller",
+                action_id="select_and_play",
+                confidence=0.95,
+                extracted_parameters={"index": opt_idx},
+                matched_pattern="youtube_select_option",
+                rationale=f"Detected YouTube option selection for option {opt_idx}.",
+            )
+
+        # 3. One-Shot "Search and Play Option N", Direct Play, or Pure Search on YouTube
+        if re.search(r"\b(?:youtube|yt)\b", text, re.I) or re.search(r"\b(?:play|listen\s+to)\s+.+?\s+(?:song|music|video)\b", text, re.I):
+            is_play_req = bool(re.search(r"\b(?:play|listen|watch)\b", text, re.I))
+            if is_play_req:
+                m_opt = re.search(r"\b(?:option\s+(\d+)|(first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)\s+(?:video|option))\b", text, re.I)
+                opt_idx = 1
+                if m_opt:
+                    raw_opt = m_opt.group(1) or m_opt.group(2)
+                    ord_map = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5, "5th": 5}
+                    opt_idx = int(raw_opt) if raw_opt.isdigit() else ord_map.get(raw_opt.lower(), 1)
+
+                clean_q = text
+                clean_q = re.sub(r"\bfirst\s+you\s+search\s+and\s+(?:then\s+)?play\s+(?:the\s+)?(?:option\s+\d+|(?:first|second|third)\s+video)?\b", "", clean_q, flags=re.I)
+                clean_q = re.sub(r"\b(?:and\s+)?(?:then\s+)?play\s+(?:the\s+)?(?:option\s+\d+|(?:first|second|third)\s+video)?\b", "", clean_q, flags=re.I)
+                clean_q = re.sub(r"\b(?:search\s+and\s+play\s+(?:option\s+\d+\s+of)?)\b", "", clean_q, flags=re.I)
+                clean_q = re.sub(r"^(?:can\s+you\s+|please\s+|could\s+you\s+)?(?:play|search|find|open)\s+(?:a\s+|the\s+)?", "", clean_q, flags=re.I)
+                clean_q = re.sub(r"\s+(?:on|in)\s+youtube\b.*$", "", clean_q, flags=re.I)
+                clean_q = re.sub(r"\s+(?:song|music|video|track)\b.*$", "", clean_q, flags=re.I)
+                clean_q = re.sub(r"^(?:a|the)\s+", "", clean_q.strip(), flags=re.I).strip()
+                if not clean_q:
+                    clean_q = "music"
+
                 return CapabilityIntentMatch(
-                    capability_id="youtube-summarizer",
-                    action_id="summarize_video",
+                    capability_id="youtube-controller",
+                    action_id="search_and_play",
+                    confidence=0.94,
+                    extracted_parameters={"query": clean_q, "option": opt_idx},
+                    matched_pattern="youtube_search_and_play",
+                    rationale=f"Detected YouTube search and play intent for '{clean_q}' (option {opt_idx}).",
+                )
+
+            # Pure search request
+            m_pure = re.search(r"\b(?:search|find)\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+youtube\b", text, re.I) or \
+                     re.search(r"\b(?:search|find)\s+youtube\s+for\s+(.+)", text, re.I) or \
+                     re.search(r"\byoutube\s+search\s+for\s+(.+)", text, re.I)
+            if m_pure:
+                q = m_pure.group(1).strip()
+                q = re.sub(r"^(?:a|the)\s+", "", q, flags=re.I).strip()
+                return CapabilityIntentMatch(
+                    capability_id="youtube-controller",
+                    action_id="search",
                     confidence=0.92,
-                    extracted_parameters={"url": yt_url} if yt_url else {},
-                    matched_pattern="youtube_summarize",
-                    rationale="Detected YouTube video summarization intent.",
+                    extracted_parameters={"query": q, "max_results": 5},
+                    matched_pattern="youtube_search",
+                    rationale=f"Detected YouTube search query '{q}'.",
                 )
 
         # B. Document QA / Knowledge Base RAG

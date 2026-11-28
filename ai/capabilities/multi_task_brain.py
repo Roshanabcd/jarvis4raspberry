@@ -46,6 +46,12 @@ class MultiTaskBrain:
         if re.search(r"\b(?:write|create|code|make)\b.*python\b.*calculator.*(?:vs\s*code|vscode)", text_clean, re.I):
             return False
 
+        # One-shot YouTube search and play commands (executed as a single cohesive turn)
+        if re.search(r"\b(?:search|play)\b.*(?:youtube|yt)\b.*(?:play|option)", text_clean, re.I):
+            match = self.router.route(text_clean)
+            if match and match.capability_id == "youtube-controller" and match.action_id == "search_and_play":
+                return False
+
         clauses = self.split_clauses(text_clean)
         if len(clauses) < 2:
             return False
