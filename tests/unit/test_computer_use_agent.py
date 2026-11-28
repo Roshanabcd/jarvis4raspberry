@@ -162,3 +162,45 @@ class TestBrainStreamNoInterruption:
         assert "The reply was interrupted" not in content_chunks
         done_events = [e for e in events if e.get("type") == "done"]
         assert len(done_events) >= 1
+
+
+class TestStreamStabilityConstants:
+    """Verifies stream stability constants meet Phase 3 requirements."""
+
+    def test_desktop_tool_timeout_is_sufficient(self):
+        from ai.tools.agent_tools import _DESKTOP_TOOL_TIMEOUT, _DEFAULT_TOOL_TIMEOUT
+        assert _DESKTOP_TOOL_TIMEOUT >= 60.0, f"Desktop tool timeout must be ≥60s, got {_DESKTOP_TOOL_TIMEOUT}"
+        assert _DEFAULT_TOOL_TIMEOUT >= 20.0, f"Default tool timeout must be ≥20s, got {_DEFAULT_TOOL_TIMEOUT}"
+
+    def test_stream_heartbeat_seconds_sufficient(self):
+        from ai.brain import STREAM_HEARTBEAT_SECONDS
+        assert STREAM_HEARTBEAT_SECONDS >= 4.0, (
+            f"STREAM_HEARTBEAT_SECONDS must be ≥4.0 to avoid false browser timeouts, got {STREAM_HEARTBEAT_SECONDS}"
+        )
+
+    def test_on_progress_forwarded_to_desktop_tools(self):
+        """on_progress must be accepted by execute_agent_tool and forwarded."""
+        import inspect
+        from ai.tools.agent_tools import execute_agent_tool
+        sig = inspect.signature(execute_agent_tool)
+        assert "on_progress" in sig.parameters, "execute_agent_tool must accept on_progress parameter"
+
+    def test_novnewprivileges_detection_in_terminal_task(self):
+        """run_safe_terminal_task must detect NoNewPrivileges and return helpful message."""
+        import inspect
+        from tools.desktop.unified_computer_service import UnifiedComputerService
+        sig = inspect.signature(UnifiedComputerService.run_safe_terminal_task)
+        assert "on_progress" in sig.parameters, "run_safe_terminal_task must accept on_progress"
+
+        # Test that sudo command detection path exists
+        svc = UnifiedComputerService()
+        import unittest.mock as mock
+        # Simulate NoNewPrivileges=1 in /proc/self/status
+        fake_status = "Name:\tpython\nNoNewPrivs:\t1\nPid:\t999\n"
+        with mock.patch("subprocess.run") as mock_run:
+            mock_run.return_value = mock.MagicMock(stdout=fake_status, returncode=0)
+            res = svc.run_safe_terminal_task("sudo systemctl restart jarvis-backend", confirm=True)
+        assert res["status"] == "privilege_blocked"
+        assert "NoNewPrivileges" in res["message"]
+        assert "operator_command" in res
+        assert res["requires_operator_terminal"] is True

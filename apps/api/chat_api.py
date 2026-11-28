@@ -146,6 +146,7 @@ def chat_stream_endpoint(req: ChatRequest):
         full_text = ""
         successful = False
         events = None
+        request_id = None
         try:
             yield f"data: {json.dumps({'type': 'accepted', 'message': 'Message received. I am working on it.'})}\n\n"
             events = brain.stream_chat(
@@ -165,8 +166,20 @@ def chat_stream_endpoint(req: ChatRequest):
                     full_text += event.get("content", "")
                 if event.get('type') == 'done':
                     successful = not event.get('error') and event.get('status') not in {'failed', 'cancelled'}
+                if not request_id and event.get("request_id"):
+                    request_id = event["request_id"]
                 payload = json.dumps(event)
-                yield f"data: {payload}\n\n"
+                try:
+                    yield f"data: {payload}\n\n"
+                except (BrokenPipeError, GeneratorExit):
+                    # Client disconnected mid-stream — cancel background task cleanly
+                    if request_id:
+                        try:
+                            brain.cancel_request(request_id)
+                        except Exception:
+                            pass
+                    logger.info("SSE client disconnected mid-stream; request %s cancelled", request_id)
+                    return
 
             # Optional post-stream speech synthesis if explicitly enabled
             if req.speak and successful and full_text.strip():
@@ -190,11 +203,21 @@ def chat_stream_endpoint(req: ChatRequest):
                     logger.warning(f"Post-stream audio error: {ae}")
                     yield f"data: {json.dumps({'type': 'audio_error', 'message': 'Speech synthesis failed'})}\n\n"
 
+        except (BrokenPipeError, GeneratorExit):
+            if request_id:
+                try:
+                    brain.cancel_request(request_id)
+                except Exception:
+                    pass
+            logger.info("SSE stream broken before first yield; request %s cancelled", request_id)
         except Exception as e:
             logger.error(f"Event stream error: {e}")
             err_msg = f"Task execution error: {e}"
-            yield f"data: {json.dumps({'type': 'error', 'message': err_msg})}\n\n"
-            yield f"data: {json.dumps({'type': 'done', 'status': 'failed', 'error': str(e), 'response': err_msg})}\n\n"
+            try:
+                yield f"data: {json.dumps({'type': 'error', 'message': err_msg})}\n\n"
+                yield f"data: {json.dumps({'type': 'done', 'status': 'failed', 'error': str(e), 'response': err_msg})}\n\n"
+            except (BrokenPipeError, GeneratorExit):
+                pass
         finally:
             if events is not None and hasattr(events, 'close'):
                 events.close()
@@ -206,6 +229,7 @@ def chat_stream_endpoint(req: ChatRequest):
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
+            "X-Content-Type-Options": "nosniff",
         },
     )
 
