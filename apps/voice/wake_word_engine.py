@@ -24,6 +24,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 import requests
 
+from apps.voice.stt import check_audio_speech_quality, is_hallucinated_transcript
+
 logger = logging.getLogger("JARVIS-WAKE-ENGINE")
 
 
@@ -109,7 +111,7 @@ class WakeWordEngine:
         self.max_energy_threshold: float = float(v_cfg.get("max_energy_threshold", 2500.0))
         self.adaptive_threshold: float = min(max(float(v_cfg.get("energy_threshold", energy_threshold)), self.min_energy_threshold), self.max_energy_threshold)
         self.wake_word_enabled: bool = True
-        self._wake_threshold: float = float(v_cfg.get("wake_threshold", 0.5))
+        self._wake_threshold: float = float(v_cfg.get("wake_threshold", 0.60))
         self.wake_model_name: str = "hey_jarvis_v0.1"
         self._openwakeword_model: Optional[Any] = None
         self._prev_standby_frames: Optional[bytes] = None
@@ -118,6 +120,7 @@ class WakeWordEngine:
         self._recorder_consecutive_failures: int = 0
         self._last_capture_time: float = 0.0
         self._last_audio_rms: Optional[float] = None
+        self._last_tts_active_time: float = 0.0
         self._capture_status = "waiting"
         self._recorder_exit_code = None
         self._capture_failure_reason = 'none'
@@ -611,8 +614,8 @@ class WakeWordEngine:
         try:
             if self.stt:
                 if fallback_to_whisper is None:
-                    # In standby listening, skip slow CPU Whisper if cloud STT reports unintelligible speech
-                    fallback_to_whisper = (self.state != WakeState.STANDBY_LISTENING)
+                    # In standby listening and follow-up standby, skip slow CPU Whisper
+                    fallback_to_whisper = (self.state not in {WakeState.STANDBY_LISTENING, WakeState.FOLLOW_UP_STANDBY})
                 text = self.stt.transcribe(wav_path, fallback_to_whisper=fallback_to_whisper)
                 return text.strip() if text else ""
             return ""
@@ -646,17 +649,34 @@ class WakeWordEngine:
     def _is_tts_playing(self, playback_path: Optional[Any] = None) -> bool:
         """Check if JARVIS physical speaker is currently outputting speech (prevents acoustic feedback).
 
-        Checks both in-process speech manager and cross-process active playback leases.
+        Checks both in-process speech manager and cross-process active playback leases,
+        and enforces an echo suppression cooldown (~0.8s) after playback completes.
         """
+        active = False
         try:
             from apps.voice.playback_state import is_playback_active
-            return is_playback_active(path=playback_path)
+            active = is_playback_active(path=playback_path)
         except Exception:
+            pass
+
+        if not active:
             try:
                 from apps.voice.speech_manager import speech_manager
-                return speech_manager.is_playing()
+                active = speech_manager.is_playing()
             except Exception:
-                return False
+                pass
+
+        now = time.time()
+        if active:
+            self._last_tts_active_time = now
+            return True
+
+        # Cooldown guard: suppress mic processing for ~0.8s after TTS completes
+        if getattr(self, "_last_tts_active_time", 0.0) > 0.0:
+            if now - self._last_tts_active_time < 0.8:
+                return True
+
+        return False
 
     def _check_daemon_commands(self) -> None:
         """Poll and execute cross-process control directives sent to this daemon."""
@@ -803,7 +823,7 @@ class WakeWordEngine:
 
                     # C. Fallback: Secondary STT regex match for noisy environments or compound phrases
                     text = self._transcribe(standby_chunk)
-                    if text:
+                    if text and not is_hallucinated_transcript(text):
                         logger.debug("Speech detected in standby (RMS: %.1f, threshold: %.1f): '%s'", rms, self.adaptive_threshold, text)
                         if self._matches_wake_phrase(text):
                             logger.info(">>> WAKE PHRASE DETECTED VIA STT MATCH! <<<")
@@ -839,9 +859,11 @@ class WakeWordEngine:
                 ok = self._record_audio_chunk(standby_chunk, duration_s=1.5)
                 if ok:
                     rms = self._calculate_audio_rms(standby_chunk)
-                    if rms > self.adaptive_threshold:
+                    follow_up_threshold = max(self.adaptive_threshold, self.ambient_noise_floor * 1.5, self.min_energy_threshold)
+                    if rms > follow_up_threshold:
+                        # Fast STT only; NEVER invoke slow CPU Whisper on 1.5s standby chunks
                         text = self._transcribe(standby_chunk)
-                        if text and len(text.split()) >= 1:
+                        if text and len(text.split()) >= 1 and not is_hallucinated_transcript(text):
                             logger.debug("Direct follow-up speech detected: %s", text)
                             self._current_transcript = text
                             self.set_state(WakeState.LISTENING_SPEECH)
@@ -936,7 +958,7 @@ class WakeWordEngine:
                             elapsed_silence = time.time() - self._last_speech_time
                             self.set_state(WakeState.SILENCE_COUNTDOWN)
                             logger.info("Silence countdown: %.1fs / %.1fs", elapsed_silence, self.silence_timeout_s)
-                            effective_silence = 1.5 if (self._current_transcript and len(self._current_transcript.split()) >= 2) else self.silence_timeout_s
+                            effective_silence = min(1.5, self.silence_timeout_s) if (self._current_transcript and len(self._current_transcript.split()) >= 2) else self.silence_timeout_s
                             if elapsed_silence >= effective_silence:
                                 logger.info("Continuous silence reached (%.1fs)! Finalizing command.", elapsed_silence)
                                 self.set_state(WakeState.COMMAND_SUBMITTED)
@@ -959,13 +981,31 @@ class WakeWordEngine:
                     accumulated_path = None
                     if accumulated_frames and audio_params:
                         try:
-                            accumulated_path = os.path.join(self.temp_dir, f"accumulated_{int(time.time())}.wav")
+                            accumulated_path = os.path.join(self.temp_dir, f"accumulated_command_{int(time.time())}.wav")
                             with wave.open(accumulated_path, "wb") as wf:
                                 wf.setparams(audio_params)
                                 wf.writeframes(b"".join(accumulated_frames))
-                            full_transcript = self._transcribe(accumulated_path, fallback_to_whisper=True)
-                            if full_transcript and full_transcript.strip():
-                                final_cmd = full_transcript.strip()
+
+                            is_speech, rms, active_dur = check_audio_speech_quality(
+                                accumulated_path,
+                                min_speech_duration_s=0.35,
+                                noise_floor=self.ambient_noise_floor,
+                            )
+                            if not is_speech:
+                                logger.info(
+                                    "Discarding accumulated audio: lacks sustained speech (RMS: %.1f, active: %.2fs)",
+                                    rms, active_dur
+                                )
+                            else:
+                                full_transcript = self._transcribe(accumulated_path)
+                                if full_transcript and full_transcript.strip():
+                                    if not is_hallucinated_transcript(full_transcript):
+                                        final_cmd = full_transcript.strip()
+                                    else:
+                                        logger.warning(
+                                            "Accumulated transcript discarded by hallucination guard: '%s'",
+                                            full_transcript
+                                        )
                         except Exception as e:
                             logger.debug("Accumulated transcription error: %s", e)
                         finally:
@@ -985,6 +1025,9 @@ class WakeWordEngine:
                             final_cmd = extracted_acc
 
                     cleaned_cmd = self._command_after_wake_phrase(final_cmd) or final_cmd
+                    if cleaned_cmd and is_hallucinated_transcript(cleaned_cmd):
+                        logger.warning("Voice command rejected by anti-hallucination guard: '%s'", cleaned_cmd)
+                        cleaned_cmd = ""
                     self._last_command = cleaned_cmd
 
                     is_dictate = getattr(self, "_dictate_mode", False)
@@ -992,13 +1035,13 @@ class WakeWordEngine:
                     self._stop_dictate_requested = False
 
                     if is_dictate:
-                        logger.info("Dictation finalized: '%s'", cleaned_cmd)
+                        logger.info("Dictation finalized.")
                         self._last_dictation = cleaned_cmd
                         self._notify_stage("Heard", {"text": cleaned_cmd, "transcript": cleaned_cmd, "is_dictation": True, "state": "HEARD"})
                         self.set_state(WakeState.STANDBY_LISTENING)
                         self._notify_stage("Ready", {"state": "STANDBY_LISTENING"})
                     elif cleaned_cmd:
-                        logger.info("Submitting recognized voice command: '%s'", cleaned_cmd)
+                        logger.info("Submitting recognized voice command.")
                         self._notify_stage("Heard", {"text": cleaned_cmd, "transcript": cleaned_cmd, "state": "HEARD"})
                         self.set_state(WakeState.PROCESSING_AGENT)
                         self._notify_stage("Thinking...", {"state": "PROCESSING_AGENT"})

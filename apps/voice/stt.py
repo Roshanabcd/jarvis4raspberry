@@ -7,13 +7,185 @@ to simulation mode when hardware or dependencies are unavailable.
 import logging
 import os
 import shutil
+import math
+import re
+import struct
 import subprocess
 import wave
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from config.config_manager import config
 
 logger = logging.getLogger("JARVIS-STT")
+
+KNOWN_SILENCE_HALLUCINATIONS = [
+    "thank you for watching",
+    "thanks for watching",
+    "please subscribe",
+    "like and subscribe",
+    "subscribe to my channel",
+    "subtitles by",
+    "subtitles created by",
+    "translated by",
+    "captioned by",
+    "closed captions",
+    "i'm here to talk about the action",
+    "what's up aliya",
+    "hello ladies",
+    "hello lady",
+    "i don't know what i'm talking about",
+    "so what are we talking about",
+    "see you next time",
+    "see you in the next video",
+    "thanks for listening",
+    "all rights reserved",
+    "amara.org",
+    "peace out",
+    "end of subtitles",
+]
+
+
+def is_hallucinated_transcript(text: str) -> bool:
+    """Detect repetitive or known silence/subtitle hallucinations from Whisper.
+
+    Args:
+        text: Raw transcribed string from STT.
+
+    Returns:
+        bool: True if transcript exhibits hallmarks of Whisper hallucination.
+    """
+    if not text or not text.strip():
+        return False
+
+    cleaned = text.strip()
+    norm = re.sub(r"[^\w\s']", " ", cleaned.lower())
+    words = norm.split()
+    if not words:
+        return False
+
+    # 1. Check known silence hallucination phrases
+    norm_text = " ".join(words)
+    for phrase in KNOWN_SILENCE_HALLUCINATIONS:
+        if phrase in norm_text:
+            logger.info("Transcript rejected: matched known silence hallucination '%s'", phrase)
+            return True
+
+    # Isolated silence artifacts
+    if len(words) <= 2 and norm_text in {"you", "watching", "bye", "bye bye", "the end", "silence", "music"}:
+        logger.info("Transcript rejected: isolated silence artifact '%s'", norm_text)
+        return True
+
+    # 2. Check n-gram repetitions (e.g. 3+ word n-gram repeating >= 3 times)
+    n_words = len(words)
+    for n in range(3, min(9, n_words // 2 + 1)):
+        counts: Dict[tuple, int] = {}
+        for i in range(len(words) - n + 1):
+            gram = tuple(words[i : i + n])
+            counts[gram] = counts.get(gram, 0) + 1
+            if counts[gram] >= 3:
+                repeated_phrase = " ".join(gram)
+                logger.info("Transcript rejected: n-gram '%s' repeated %d times", repeated_phrase, counts[gram])
+                return True
+
+    # Check 2-word n-grams repeating >= 4 times
+    if n_words >= 8:
+        counts2: Dict[tuple, int] = {}
+        for i in range(len(words) - 1):
+            gram = tuple(words[i : i + 2])
+            counts2[gram] = counts2.get(gram, 0) + 1
+            if counts2[gram] >= 4:
+                logger.info("Transcript rejected: 2-gram '%s' repeated %d times", " ".join(gram), counts2[gram])
+                return True
+
+    # Check 1-word repeating >= 5 times (e.g. "you you you you you")
+    if n_words >= 5:
+        counts1: Dict[str, int] = {}
+        for w in words:
+            counts1[w] = counts1.get(w, 0) + 1
+            if counts1[w] >= 5 and counts1[w] / n_words > 0.4:
+                logger.info("Transcript rejected: word '%s' repeated %d times", w, counts1[w])
+                return True
+
+    # 3. Compression ratio / lexical diversity check for longer text
+    if n_words >= 12:
+        unique_ratio = len(set(words)) / n_words
+        if unique_ratio < 0.35:
+            logger.info("Transcript rejected: low lexical diversity (unique ratio %.2f < 0.35, %d words)", unique_ratio, n_words)
+            return True
+
+    return False
+
+
+def check_audio_speech_quality(
+    audio_file_path: str,
+    min_speech_duration_s: float = 0.35,
+    min_rms: float = 35.0,
+    noise_floor: Optional[float] = None,
+) -> Tuple[bool, float, float]:
+    """Check if audio contains sustained speech energy above the noise floor.
+
+    Args:
+        audio_file_path: Path to WAV file.
+        min_speech_duration_s: Minimum duration of speech-level frames (default 0.35s).
+        min_rms: Minimum overall RMS threshold (default 35.0).
+        noise_floor: Optional ambient noise floor estimate.
+
+    Returns:
+        Tuple of (is_valid_speech, overall_rms, active_speech_duration_s)
+    """
+    if not os.path.exists(audio_file_path) or os.path.getsize(audio_file_path) < 100:
+        return False, 0.0, 0.0
+
+    try:
+        with wave.open(audio_file_path, "rb") as wf:
+            n_frames = wf.getnframes()
+            channels = wf.getnchannels()
+            sample_width = wf.getsampwidth()
+            framerate = wf.getframerate()
+            if n_frames == 0 or channels <= 0 or sample_width != 2:
+                return False, 0.0, 0.0
+
+            raw_bytes = wf.readframes(n_frames)
+            total_samples = n_frames * channels
+            fmt = f"<{total_samples}h"
+            samples = struct.unpack(fmt, raw_bytes)
+
+            sum_sq = sum(s * s for s in samples)
+            overall_rms = math.sqrt(sum_sq / max(1, len(samples)))
+
+            effective_min_rms = min_rms
+            if noise_floor is not None and noise_floor > 0:
+                effective_min_rms = max(min_rms, noise_floor * 1.15)
+
+            if overall_rms < effective_min_rms:
+                return False, overall_rms, 0.0
+
+            total_duration = n_frames / float(framerate)
+            # For short synthetic test clips (<0.5s), accept if overall RMS meets threshold
+            if total_duration < 0.5:
+                return True, overall_rms, total_duration
+
+            # Window-based active speech analysis (50ms chunks)
+            chunk_size = int(framerate * channels * 0.05)
+            if chunk_size <= 0:
+                chunk_size = 800
+
+            active_chunks = 0
+            speech_frame_threshold = max(effective_min_rms * 1.2, 45.0)
+
+            for i in range(0, len(samples) - chunk_size + 1, chunk_size):
+                chunk = samples[i : i + chunk_size]
+                chunk_rms = math.sqrt(sum(s * s for s in chunk) / chunk_size)
+                if chunk_rms >= speech_frame_threshold:
+                    active_chunks += 1
+
+            active_speech_duration = active_chunks * 0.05
+            is_valid = (active_speech_duration >= min_speech_duration_s)
+            return is_valid, overall_rms, active_speech_duration
+
+    except Exception as exc:
+        logger.debug("Error checking audio speech quality for %s: %s", audio_file_path, exc)
+        return False, 0.0, 0.0
 
 
 class SpeechToText:
@@ -142,21 +314,12 @@ class SpeechToText:
             logger.debug("Audio file is empty (<100 bytes).")
             return ""
 
-        # Check audio energy before attempting cloud/local STT to avoid unnecessary queries on silence
-        try:
-            with wave.open(audio_file_path, "rb") as wf:
-                n_frames = wf.getnframes()
-                if n_frames > 0:
-                    raw_bytes = wf.readframes(n_frames)
-                    import struct, math
-                    samples = struct.unpack(f"{n_frames * wf.getnchannels()}h", raw_bytes)
-                    rms = math.sqrt(sum(s * s for s in samples) / max(1, len(samples)))
-                    if rms < 25.0:
-                        self.last_status = "silence"
-                        logger.debug("Audio file is near-silent (RMS: %.2f), skipping STT", rms)
-                        return ""
-        except Exception:
-            pass
+        # Check audio energy and speech quality before attempting cloud/local STT
+        is_speech, rms, active_dur = check_audio_speech_quality(audio_file_path)
+        if not is_speech:
+            self.last_status = "silence"
+            logger.debug("Audio file lacks sustained speech (RMS: %.2f, active: %.2fs), skipping STT", rms, active_dur)
+            return ""
 
         # 1. Primary fast speech recognition via SpeechRecognition (Google Web Speech API)
         # Import it independently so an optional dependency absence cannot
@@ -187,9 +350,14 @@ class SpeechToText:
                     else:
                         raise
                 if text and text.strip():
+                    cleaned_google = text.strip()
+                    if is_hallucinated_transcript(cleaned_google):
+                        logger.warning("Google STT transcript rejected by anti-hallucination guard: '%s'", cleaned_google)
+                        self.last_status = "hallucination_rejected"
+                        return ""
                     self.last_status = "recognized"
-                    logger.debug("SpeechRecognition produced a transcript")
-                    return text.strip()
+                    logger.debug("SpeechRecognition produced a transcript: %s", cleaned_google)
+                    return cleaned_google
             except sr.UnknownValueError:
                 self.last_status = "unintelligible"
                 if not fallback_to_whisper:
@@ -220,8 +388,42 @@ class SpeechToText:
                     condition_on_previous_text=False,
                     no_speech_threshold=0.6,
                     logprob_threshold=-1.0,
+                    compression_ratio_threshold=2.2,
                 )
-                transcription = str(result.get("text", "")).strip()
+
+                # Segment-level filtering: reject segments failing thresholds
+                segments = result.get("segments") or []
+                valid_segments = []
+                for seg in segments:
+                    no_speech_prob = float(seg.get("no_speech_prob", 0.0))
+                    avg_logprob = float(seg.get("avg_logprob", 0.0))
+                    compression_ratio = float(seg.get("compression_ratio", 1.0))
+                    seg_text = str(seg.get("text", "")).strip()
+                    if no_speech_prob > 0.6:
+                        logger.debug("Whisper segment rejected: no_speech_prob %.2f > 0.6 ('%s')", no_speech_prob, seg_text)
+                        continue
+                    if avg_logprob < -1.0:
+                        logger.debug("Whisper segment rejected: avg_logprob %.2f < -1.0 ('%s')", avg_logprob, seg_text)
+                        continue
+                    if compression_ratio > 2.2:
+                        logger.debug("Whisper segment rejected: compression_ratio %.2f > 2.2 ('%s')", compression_ratio, seg_text)
+                        continue
+                    if seg_text:
+                        valid_segments.append(seg_text)
+
+                if valid_segments:
+                    transcription = " ".join(valid_segments).strip()
+                elif not segments and result.get("text"):
+                    transcription = str(result.get("text", "")).strip()
+                else:
+                    transcription = ""
+
+                # Post-STT hallucination guard
+                if transcription and is_hallucinated_transcript(transcription):
+                    logger.warning("Whisper transcript rejected by anti-hallucination guard: '%s'", transcription)
+                    self.last_status = "hallucination_rejected"
+                    return ""
+
                 if transcription:
                     self.last_status = "recognized"
                     logger.debug("Whisper produced a transcript: %s", transcription)

@@ -173,7 +173,8 @@ def test_unknown_value_error_falls_back_to_whisper(monkeypatch, tmp_path):
 
     assert stt.transcribe(str(audio)) == 'whisper recovered text'
     assert stt.last_status == 'recognized'
-    fake_whisper.transcribe.assert_called_once_with(str(audio))
+    fake_whisper.transcribe.assert_called_once()
+    assert fake_whisper.transcribe.call_args[0][0] == str(audio)
 
 
 def test_accumulated_speech_used_when_fragment_transcription_empty(monkeypatch, tmp_path):
