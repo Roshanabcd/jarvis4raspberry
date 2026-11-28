@@ -535,6 +535,49 @@ Apps Center (UX-006): replaced hardcoded catalog and host status with measured v
   - Playwright E2E: `tests/browser/test_phase3_computer_use_e2e.py` passed across 1440×900 and 1280×720 viewports (`#estop-btn` visible/enabled, NEVER clicked; 8 screenshots saved to `docs/jarvis-ui/evidence/phase-3/screenshots/`).
 - Next: Phase 4 (Autonomous Multi-Step Computer Assistant & Browser Automation).
 
+### Master Phase 4 Handoff — YouTube Play vs Summarize Misroute Resolution & Multi-Task Engine Verification · 28 November 2026
+- Commit: `121359f` (`feat(jarvis-ui): phase 4 - fix youtube play vs summarize misroute, verify multi-task engine and freellmapi gateway`).
+- Resolved live regression: natural language song search and playback requests (e.g. "can you play a tu thodi der or thed ja song on youtube first you search and then play the option 1 video") were misrouted to `youtube-summarizer` and rejected.
+- Strict intent isolation implemented in `ai/capabilities/router.py`: summarizer limited to explicit summarization keywords.
+- Implemented `search_and_play` in `tools/browser/youtube_controller.py`: extracts search terms, queries YouTube, launches Google Chrome on `DISPLAY=:0` with `--ozone-platform=x11`, selects option N, confirms window tracking, and speaks summary.
+- Verified FreeLLMAPI gateway: `http://localhost:3001/v1` reachable, 315 models available, 8 installed coding CLIs detected.
+- Verified compound multi-task execution: `POST /api/capabilities/multi-task` executed compound DAG cleanly.
+- Phase 4 Gate: 65/65 unit/integration tests passed; live user query verified on running backend.
+- Evidence: `docs/jarvis-ui/evidence/master-phase-4/test_results.txt`.
+
+### Master Phase 5 Handoff — Deep Functional Playwright E2E Audit & Codex UX Verification · 28 November 2026
+- Commit: `35b301b` (`feat(jarvis-ui): phase 5 - deep functional playwright e2e audit and codex ux verification`).
+- Complete E2E functional verification across all 23 tabs (`home`, `chat`, `voice`, `aistudio`, `vision`, `robot`, `sensors`, `memory`, `automations`, `tools`, `integrations`, `system`, `logs`, `settings`, `desktop`, `computer`, `agents`, `apps`, `developer`, `youtube`, `research`, `documents`, `account`) + `/futuristic/` parallel UI across both viewports (`1440×900` & `1280×720`).
+- Home Dashboard: centered 2D avatar orb (`#cc-avatar-box`), single-line auto-speak label, unclipped navigation (`nav[role="tablist"]`), ChatGPT-style pill composer (`#cc-pill-composer`), screen controls, safe think toggle.
+- AI Chat: sticky bottom composer, streaming response via `freellmapi:auto` inspecting PC processes, single deduplicated `YOU` + `JARVIS` bubbles.
+- Apps Center: sticky filter controls, category pill keyboard `Space` toggle, manifest count matching rendered cards (45 apps), persistent favorite star toggle, non-blocking inline roadmap notice without native alerts.
+- Developer Hub: FreeLLMAPI gateway `ONLINE (PORT 3001)` with `315 models`, 8 clean CLI cards with zero leaked metadata keys, Claude card displaying `Anthropic Messages API` and real version, safe system diagnostics.
+- Voice Subsystem: compact panel height (598px at 1440×900, 640px at 1280×720, `< 650px` target), volume slider, speaker select, wake-word toggle (`ARMED`/`DISARMED`), collapsible drawers.
+- Memory/Logs/System: search input + non-blocking modals (`#mem-add-modal`, `#mem-delete-modal`); severity filters + Pause/Resume toggle; summary cards + collapsible raw JSON telemetry.
+- Safety & Consoles: `#estop-btn` continuously visible and enabled (NEVER clicked), zero robot motor commands, zero console errors, zero page errors, zero native dialogs.
+- Evidence: `docs/jarvis-ui/evidence/master-phase-5/report.json` and 12 screenshots in `docs/jarvis-ui/evidence/master-phase-5/screenshots/`.
+
+### Master Phase 6 Handoff — Final Combined Release Regression Gate & Safe Handoff Summary · 28 November 2026
+- Verified Phase Commits Progression on `feature/jarvis-ui`:
+  - **Phase 1**: `4f1eabe` — Branch unification, single-root `JARVIS_ROOT` containment, zero external path leakage (`docs/jarvis-ui/evidence/master-phase-1/verification_report.json`).
+  - **Phase 2**: `ccba75f` — ChatGPT pill composer bar, dictate, think mode, and voice deduplication (`docs/jarvis-ui/evidence/master-phase-2/`).
+  - **Phase 3**: `7725f51` (and follow-up `e70eadd`) — Background OS computer-use agent, screen monitoring on `DISPLAY=:0`, stream interruption resilience (`docs/jarvis-ui/evidence/phase-3/`).
+  - **Phase 4**: `121359f` — YouTube intent separation, option N search-and-play, FreeLLMAPI gateway & multi-task engine (`docs/jarvis-ui/evidence/master-phase-4/`).
+  - **Phase 5**: `35b301b` — Deep functional Playwright E2E audit & Codex UX verification across all 23 tabs + `/futuristic/` (`docs/jarvis-ui/evidence/master-phase-5/report.json`).
+  - **Phase 6**: Current HEAD — Final combined release regression gate, documentation synchronization, and safe cleanup.
+- Full Combined Regression Gate Results:
+  1. Python Core, Capabilities, Computer-Use, FreeLLMAPI, Failover, YouTube & Voice Suites: **108 passed, 0 failed** in 59.83s (13 test suites).
+  2. Frontend Unit Test Suite: **91 passed, 0 failed** in 977ms (`node --test tests/frontend/*.test.cjs`).
+  3. Master Playwright E2E Suite: **12/12 passed (100%)** across `1440×900` and `1280×720` viewports (`tests/browser/test_jarvis_functional_e2e.py`).
+- Active System Services:
+  - `jarvis-backend.service`: active (running on port 8000).
+  - `jarvis-voice.service`: active (22+ hours uptime, sole owner of ReSpeaker Lite PipeWire `card 2, device 0`).
+- Synchronized Authoritative Bug/Improvement Manifests:
+  - `docs/JARVIS_BUGS_AND_IMPROVEMENTS.json` and root `JARVIS_BUGS_AND_IMPROVEMENTS.json` match identically with zero diff across all 13 verified items (`UX-001` through `UX-008`, `BUG-001` through `BUG-004`, `AI-001`).
+- Honest Remaining Boundaries & Non-Blocking Exceptions:
+  1. **Physical Room Acoustic Confirmation**: Cross-process `#cc-speak` push-to-talk IPC, ALSA/PipeWire device binding, and STT/TTS engine pipelines are 100% verified live via unit/E2E and systemd journals; actual human speaker acoustics across the physical room remain a manual operator verification item.
+  2. **Phase 5 3D VRM Avatar Exception**: In strict compliance with AGENTS2.md Stop Condition #2, full 3D VRM avatar model files remain a Stop Condition dependency pending operator asset provisioning; the holographic 2D orbital canvas, digital human character, and audio-reactive avatar are active and verified live without placeholders.
+
 
 ### Pi control review and proposed workstream · 22 November 2026
 - Reviewed instruction pairs, current dirty Git state, audit/roadmap, terminal engine and browser/desktop paths.

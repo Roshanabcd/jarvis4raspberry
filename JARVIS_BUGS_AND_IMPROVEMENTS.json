@@ -49,7 +49,7 @@
     "verification_test": "Assert zero dialog events and an accessible denial reason.",
     "status": "verified_offline",
     "evidence_type": "live Playwright test and source inspection",
-    "implementation_note": "At 1440×900 and 1280×720, missing notification service plus MOCK 403 produced persistent inline denial, restored focus to Open, and zero native dialogs. No real app launch or role change.",
+    "implementation_note": "At 1440\u00d7900 and 1280\u00d7720, missing notification service plus MOCK 403 produced persistent inline denial, restored focus to Open, and zero native dialogs. No real app launch or role change.",
     "verification_scope": "isolated_browser_mock_403",
     "evidence_paths": [
       "docs/jarvis-ui/evidence/phase-6/corrective/launch-denial-review/jarvis-launch-audit-result.json",
@@ -309,5 +309,122 @@
       "docs/jarvis-ui/evidence/phase-6/corrective/catalog-restart-verification.json"
     ],
     "verified_revision": "c25be13"
+  },
+  {
+    "id": "UX-007",
+    "category": "ui_ux",
+    "severity": "P1-High",
+    "page": "Shell / Cross-Tab",
+    "selector": "#tab-chat, #tab-voice, #tab-apps, #tab-memory, #tab-logs, #tab-system, #tab-developer",
+    "source_files": [
+      "apps/dashboard/static/index.html",
+      "tools/developer/cli_bridge.py",
+      "apps/api/hybrid_developer_api.py"
+    ],
+    "screenshot": "docs/jarvis-ui/evidence/functional-e2e/screenshots/00_init_dashboard_1440x900.png",
+    "summary": "Pillars 1\u20134 ergonomics, voice preemption, multi-task loop, and developer hub repairs across 1440x900 and 1280x720 viewports.",
+    "detailed_description": "Remediated major Codex audit flaws: eliminated 2,117px Voice tab scroll wall by grouping active hardware controls above the fold and collapsing persona/daemon panels; pinned Chat composer to viewport bottom with collapsible background tasks; added sticky filters, roadmap warning notices, and persistent favorites to Apps; added non-blocking accessible modals and pagination to Memory; added severity filters and stream pause to Logs; added summary cards to System; injected FreeLLMAPI credentials in-memory with zero disk leakage, filtered leaked CLI metadata, and added 60s CLI discovery cache.",
+    "repro_steps": [
+      "Load dashboard at 1440x900 and 1280x720 viewports.",
+      "Check Chat composer position while scrolling messages.",
+      "Check Voice panel height and verify controls are above fold.",
+      "Verify Apps favorites persistence and category filter navigation.",
+      "Verify FreeLLMAPI gateway status, model count, and CLI cards without leaked metadata."
+    ],
+    "expected_behavior": "Compact vertical layout, pinned composer, sticky controls, accessible modals, truthful telemetry, and fast response times across viewports without E-STOP compromise.",
+    "recommended_fix": "Implement responsive layout restructuring, collapsible details drawers, in-memory credential injection, and in-memory CLI discovery cache.",
+    "verification_test": "tests/browser/test_jarvis_functional_e2e.py testing all 5 functional suites and 22 tabs with DOM and API assertions.",
+    "status": "verified_live",
+    "evidence_type": "live Playwright E2E verification across 1440x900 and 1280x720 viewports",
+    "implementation_note": "Verified live against running jarvis-backend on port 8000 and jarvis-voice on PipeWire: Test 1 (Chat dialogue & PC processes), Test 2 (Apps UX & Favorites), Test 3 (Developer Hub & FreeLLMAPI Gateway), Test 4 (Voice ergonomics & preemption, height ~600px), Test 5 (All 22 tabs API hydration & E-STOP check). Overall Passed: True.",
+    "verification_scope": "live_browser_playwright",
+    "evidence_paths": [
+      "docs/jarvis-ui/evidence/master-phase-5/report.json",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/00_init_dashboard_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/01_chat_response_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/02_apps_center_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/03_developer_hub_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/04_voice_tab_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/05_futuristic_dashboard_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/00_init_dashboard_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/01_chat_response_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/02_apps_center_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/03_developer_hub_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/04_voice_tab_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/05_futuristic_dashboard_1280x720.png"
+    ],
+    "verified_revision": "35b301b"
+  },
+  {
+    "id": "BUG-004",
+    "category": "ai_routing",
+    "severity": "P1-High",
+    "page": "YouTube / Chat",
+    "selector": "#chat-box, #yt-url-input",
+    "source_files": [
+      "ai/capabilities/router.py",
+      "tools/browser/youtube_controller.py",
+      "ai/capabilities/dispatcher.py",
+      "ai/capabilities/multi_task_brain.py"
+    ],
+    "screenshot": null,
+    "summary": "YouTube song search and play requests were erroneously routed to YouTube Summarizer yielding missing URL error.",
+    "detailed_description": "Natural language song search and playback requests (e.g. \"can you play a tu thodi der or thed ja song on youtube first you search and then play the option 1 video\") were erroneously classified as summarization tasks because router keywords matched broadly. Routed to YouTube Summarizer, which rejected the non-URL prompt.",
+    "repro_steps": [
+      "Send chat message: \"can you play a tu thodi der or thed ja song on youtube first you search and then play the option 1 video\"",
+      "Observe routing output"
+    ],
+    "expected_behavior": "Prompt is routed to youtube-controller, searches YouTube, and launches option 1 in Chrome on DISPLAY=:0 with spoken confirmation.",
+    "recommended_fix": "Restrict summarizer to explicit summarization keywords. Route play/search/option requests to canonical youtube-controller with option extraction.",
+    "verification_test": "test_youtube_selection_repair.py and live POST /api/chat execution on port 8000.",
+    "status": "verified_live",
+    "evidence_type": "live browser and unit test execution",
+    "implementation_note": "Added strict intent separation in router.py, search_and_play with option extraction in youtube_controller.py, registered youtube-controller in dispatcher.py, and added multi-task brain single-intent guard. 65 unit tests passed. Live chat query verified: option 1 launched in Chrome on DISPLAY=:0 with window verification and spoken summary on ReSpeaker Lite.",
+    "verification_scope": "live_chat_and_browser_execution",
+    "evidence_paths": [
+      "docs/jarvis-ui/evidence/master-phase-4/test_results.txt"
+    ],
+    "verified_revision": "121359f"
+  },
+  {
+    "id": "UX-008",
+    "category": "ui_ux",
+    "severity": "P1-High",
+    "page": "Shell / All 23 Tabs + /futuristic/",
+    "selector": "nav[role=tablist], #main-content",
+    "source_files": [
+      "apps/dashboard/static/index.html",
+      "tests/browser/test_jarvis_functional_e2e.py"
+    ],
+    "screenshot": "docs/jarvis-ui/evidence/master-phase-5/screenshots/00_init_dashboard_1440x900.png",
+    "summary": "Master 23-tab and futuristic parallel UI deep functional Playwright E2E verification across 1440x900 and 1280x720 viewports.",
+    "detailed_description": "Exhaustive functional verification across all 23 tabs and /futuristic/ parallel UI. Validated Home Dashboard (centered 2D avatar, single-line auto-speak, unclipped nav, ChatGPT-style pill composer, screen controls, #estop-btn), Chat streaming & PC process inspection via freellmapi:auto, Apps Center (sticky controls, manifest count matching 45 apps, Space key category toggle, persistent favorites, inline denial error), Developer Hub (FreeLLMAPI online with 315 models, 8 clean CLI cards, safe diagnostics), Voice ergonomics (<650px above fold, drawers, wake toggle), Memory modals, Logs filters & pause/resume, System summary cards & collapsible JSON, and /futuristic/ route with zero console errors and zero native dialogs.",
+    "repro_steps": [
+      "Execute: venv/bin/python tests/browser/test_jarvis_functional_e2e.py",
+      "Inspect report.json and captured screenshots across both viewports"
+    ],
+    "expected_behavior": "100% pass across all tests, viewports, and tabs with zero console errors, zero page errors, and zero native dialogs.",
+    "recommended_fix": "Refactored loadDeveloperGateway to async/await fetch, fixed catch syntax error, added white-space:nowrap to chat-auto-speak label, and scoped screen button selector.",
+    "verification_test": "tests/browser/test_jarvis_functional_e2e.py (all 6 master suites, 23 tabs, /futuristic/, 1440x900 and 1280x720).",
+    "status": "verified_live",
+    "evidence_type": "live Playwright E2E verification across 1440x900 and 1280x720 viewports",
+    "implementation_note": "12/12 test suites passed 100% across both viewports. Zero console errors, zero page errors, zero native dialogs. E-STOP button visible and enabled on every single view (NEVER clicked). Zero robot motor commands. Single mic owner (jarvis-voice.service) intact.",
+    "verification_scope": "live_browser_playwright_master",
+    "evidence_paths": [
+      "docs/jarvis-ui/evidence/master-phase-5/report.json",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/00_init_dashboard_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/01_chat_response_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/02_apps_center_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/03_developer_hub_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/04_voice_tab_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/05_futuristic_dashboard_1440x900.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/00_init_dashboard_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/01_chat_response_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/02_apps_center_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/03_developer_hub_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/04_voice_tab_1280x720.png",
+      "docs/jarvis-ui/evidence/master-phase-5/screenshots/05_futuristic_dashboard_1280x720.png"
+    ],
+    "verified_revision": "35b301b"
   }
 ]
