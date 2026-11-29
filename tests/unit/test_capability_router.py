@@ -99,6 +99,55 @@ class TestCapabilityRouter(unittest.TestCase):
             match = self.router.route(p)
             self.assertIsNone(match, f"Prompt '{p}' should not trigger an autonomous capability")
 
+    def test_youtube_routing_separation(self) -> None:
+        """Verify strict separation between youtube-summarizer and youtube-controller."""
+        # 1. Exact user regression prompt
+        reg_prompt = "can you play a tu thodi der or thed ja song on youtube first you search and then play the option 1 video"
+        match = self.router.route(reg_prompt)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.capability_id, "youtube-controller")
+        self.assertEqual(match.action_id, "search_and_play")
+        self.assertEqual(match.extracted_parameters.get("option"), 1)
+        self.assertIn("tu thodi der or thed ja", match.extracted_parameters.get("query", ""))
+
+        # 2. Selections
+        sel_prompt = "Play option 2 on youtube"
+        match2 = self.router.route(sel_prompt)
+        self.assertIsNotNone(match2)
+        self.assertEqual(match2.capability_id, "youtube-controller")
+        self.assertEqual(match2.action_id, "select_and_play")
+        self.assertEqual(match2.extracted_parameters.get("index"), 2)
+
+        # 3. Pure search
+        search_prompt = "Search youtube for a relaxing lofi beat"
+        match3 = self.router.route(search_prompt)
+        self.assertIsNotNone(match3)
+        self.assertEqual(match3.capability_id, "youtube-controller")
+        self.assertEqual(match3.action_id, "search")
+        self.assertEqual(match3.extracted_parameters.get("query"), "relaxing lofi beat")
+
+        # 4. Controls
+        pause_match = self.router.route("Pause YouTube")
+        self.assertIsNotNone(pause_match)
+        self.assertEqual(pause_match.capability_id, "youtube-controller")
+        self.assertEqual(pause_match.action_id, "pause")
+
+        resume_match = self.router.route("Resume YouTube")
+        self.assertIsNotNone(resume_match)
+        self.assertEqual(resume_match.capability_id, "youtube-controller")
+        self.assertEqual(resume_match.action_id, "resume")
+
+        # 5. Summarizer must ONLY match summaries or explicit URLs
+        sum_prompt = "Summarize this youtube video: https://www.youtube.com/watch?v=hMBKmQEPNzI"
+        sum_match = self.router.route(sum_prompt)
+        self.assertIsNotNone(sum_match)
+        self.assertEqual(sum_match.capability_id, "youtube-summarizer")
+
+        raw_url_prompt = "https://youtu.be/hMBKmQEPNzI"
+        raw_match = self.router.route(raw_url_prompt)
+        self.assertIsNotNone(raw_match)
+        self.assertEqual(raw_match.capability_id, "youtube-summarizer")
+
 
 if __name__ == "__main__":
     unittest.main()

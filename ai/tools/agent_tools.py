@@ -2,8 +2,11 @@
 import concurrent.futures
 import inspect
 import json
+import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
+
+logger = logging.getLogger("JARVIS.AgentTools")
 
 _TYPES = {
     "str": "string",
@@ -13,6 +16,22 @@ _TYPES = {
     "list": "array",
     "dict": "object",
 }
+
+# Desktop/browser/terminal multi-step tools need longer timeouts.
+# Standard tools keep 15 s; desktop computer-use tools get 90 s.
+_DESKTOP_TOOL_NAMES = {
+    "inspect_screen", "monitor_screen", "focus_window",
+    "desktop_click", "desktop_type", "desktop_hotkey", "desktop_scroll",
+    "browser_ui_action", "run_safe_terminal_task",
+    "computer_execute", "computer_move_mouse", "computer_click",
+    "computer_type", "computer_press_key", "computer_scroll",
+    "browser_open", "computer_select_option",
+}
+_DESKTOP_TOOL_TIMEOUT = 90.0
+_DEFAULT_TOOL_TIMEOUT = 30.0
+
+# Tools that accept an on_progress callback for live step streaming
+_PROGRESS_AWARE_TOOLS = {"browser_ui_action", "run_safe_terminal_task"}
 
 
 def available_tools(
@@ -86,9 +105,20 @@ def execute_agent_tool(
     arguments: Any,
     advertised: Any,
     role: str,
-    timeout: float = 15.0,
+    timeout: Optional[float] = None,
+    on_progress: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> str:
-    """Fail closed: no legacy fallback, invented tools, or model-supplied approval."""
+    """
+    Fail closed: no legacy fallback, invented tools, or model-supplied approval.
+
+    Desktop/browser/terminal tools get a generous 90 s timeout to handle
+    multi-step GUI workflows (e.g. YouTube account switching) without
+    interrupting the SSE stream.
+
+    on_progress is forwarded to progress-aware tools so live step feedback
+    ([Step 1/3] Capturing screen...) is emitted into the SSE stream instead
+    of being silently dropped.
+    """
     from tools.registry import tool_registry
     from tools.identity.permission_manager import permission_manager
 
@@ -102,14 +132,28 @@ def execute_agent_tool(
     allowed, reason = permission_manager.check_tool_permission(name, user_role=role)
     if not allowed:
         return json.dumps({"error": reason})
+
+    # Pick an appropriate timeout based on tool category
+    if timeout is None:
+        timeout = _DESKTOP_TOOL_TIMEOUT if name in _DESKTOP_TOOL_NAMES else _DEFAULT_TOOL_TIMEOUT
+
+    # Inject on_progress for tools that support it
+    exec_kwargs: Dict[str, Any] = {"confirmed": False}
+    if on_progress is not None and name in _PROGRESS_AWARE_TOOLS:
+        exec_kwargs["on_progress"] = on_progress
+
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-            future = pool.submit(tool_registry.execute_tool, name, arguments, confirmed=False)
+            future = pool.submit(tool_registry.execute_tool, name, arguments, **exec_kwargs)
             res = future.result(timeout=timeout)
         return json.dumps(res, default=str)
     except concurrent.futures.TimeoutError:
-        return json.dumps({"error": f"Tool '{name}' execution timed out after {timeout}s"})
+        logger.warning("Tool '%s' timed out after %.0fs", name, timeout)
+        return json.dumps({"error": f"Tool '{name}' execution timed out after {timeout:.0f}s. "
+                                    f"The action may have partially completed on the desktop. "
+                                    f"Use inspect_screen to verify the current state."})
     except PermissionError as pe:
         return json.dumps({"error": f"Permission denied: {pe}"})
-    except Exception:
+    except Exception as exc:
+        logger.warning("Tool '%s' raised: %s", name, exc)
         return json.dumps({"error": "Tool execution failed; no fallback was attempted"})

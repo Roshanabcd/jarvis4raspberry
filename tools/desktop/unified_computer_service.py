@@ -1121,15 +1121,56 @@ class UnifiedComputerService:
         self._action_history.append(record)
         return record
 
-    def run_safe_terminal_task(self, command: str, session_id: str = "default", confirm: bool = False, pin: Optional[str] = None) -> Dict[str, Any]:
+    def run_safe_terminal_task(
+        self,
+        command: str,
+        session_id: str = "default",
+        confirm: bool = False,
+        pin: Optional[str] = None,
+        on_progress: Optional[Callable] = None,
+    ) -> Dict[str, Any]:
         """
         Runs read-only terminal diagnostics freely; gates mutating terminal commands behind explicit confirmation / fresh PIN.
+        Detects NoNewPrivileges enforcement and returns a helpful operator-terminal message instead of a cryptic sudo failure.
+        Emits step progress via on_progress for live SSE streaming.
         """
         if self._emergency_stopped or self._stop_requested:
             return {"status": "blocked", "message": "Action blocked: Computer control is in EMERGENCY STOP."}
 
         cmd_clean = command.strip()
         cmd_lower = cmd_clean.lower()
+
+        # Detect sudo / privilege escalation early
+        needs_sudo = "sudo " in cmd_lower or cmd_lower.startswith("sudo\t")
+        if needs_sudo:
+            # Check whether NoNewPrivileges is active for this process
+            try:
+                import subprocess as _sp
+                _status = _sp.run(
+                    ["cat", "/proc/self/status"],
+                    capture_output=True, text=True, timeout=2,
+                )
+                _no_new = any(
+                    line.startswith("NoNewPrivs:") and line.split(":")[1].strip() == "1"
+                    for line in _status.stdout.splitlines()
+                )
+            except Exception:
+                _no_new = False
+
+            if _no_new:
+                return {
+                    "status": "privilege_blocked",
+                    "command": cmd_clean,
+                    "message": (
+                        f"This JARVIS service runs under NoNewPrivileges=yes and cannot escalate to root. "
+                        f"To run this command, open a terminal on your Raspberry Pi and execute:\n\n"
+                        f"    {cmd_clean}\n\n"
+                        f"JARVIS will confirm once you tell it the result."
+                    ),
+                    "operator_command": cmd_clean,
+                    "verified": False,
+                    "requires_operator_terminal": True,
+                }
 
         # Mutating and destructive operation tokens
         mutating_tokens = [
@@ -1149,6 +1190,12 @@ class UnifiedComputerService:
                 "message": f"Command '{cmd_clean}' modifies files or system state. Explicit operator confirmation or Admin PIN is required.",
                 "verified": False,
             }
+
+        if on_progress:
+            try:
+                on_progress({"type": "progress", "stage": "terminal_running", "detail": f"[Step 1/1] Running: {cmd_clean[:80]}..."})
+            except Exception:
+                pass
 
         # Execute command safely
         import subprocess
@@ -1190,6 +1237,7 @@ class UnifiedComputerService:
                 "error": str(exc),
                 "verified": False,
             }
+
 
 
 # Global singleton instance

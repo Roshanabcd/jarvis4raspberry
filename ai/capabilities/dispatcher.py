@@ -72,6 +72,8 @@ class CapabilityDispatcher:
                 res = self._dispatch_cli(cap, request)
             elif cap.id == "youtube-summarizer":
                 res = self._dispatch_youtube(cap, request)
+            elif cap.id == "youtube-controller":
+                res = self._dispatch_youtube_controller(cap, request)
             elif cap.id == "document-qa":
                 res = self._dispatch_document_qa(cap, request)
             elif cap.id == "research-assistant":
@@ -192,6 +194,138 @@ class CapabilityDispatcher:
             markdown_output=md,
             spoken_summary=spoken,
         )
+
+    def _dispatch_youtube_controller(self, cap: Any, request: CapabilityInvocationRequest) -> CapabilityResult:
+        """Execute YouTube search, playback, option selection, and controls via YouTubeController."""
+        from tools.browser.youtube_controller import youtube_controller
+        action_id = request.action_id
+        params = request.parameters or {}
+
+        if action_id == "search_and_play":
+            query = params.get("query", "")
+            option = int(params.get("option", 1))
+            res = youtube_controller.search_and_play(query=query, option=option, browser="chrome")
+            status = "ok" if res.get("status") == "ok" else "error"
+
+            if status == "ok":
+                state = res.get("state", "PLAYING_VERIFIED")
+                rank = res.get("rank", option)
+                title = res.get("title", "YouTube Video")
+                channel = res.get("channel", "YouTube")
+                url = res.get("url", "")
+
+                if state == "PLAYING_VERIFIED":
+                    state_badge = "▶️ **NOW PLAYING (VERIFIED)**"
+                    state_desc = "Audio stream verified active in PipeWire on DISPLAY=:0"
+                elif state == "PLAYBACK_BLOCKED":
+                    state_badge = "⚠️ **OPENED IN CHROME (PLAYBACK BLOCKED)**"
+                    state_desc = "Audio stream not yet detected (playback blocked by browser autoplay policy on DISPLAY=:0; click player or press Space to unmute)"
+                elif state == "OPENED_PAUSED":
+                    state_badge = "⏸️ **OPENED IN CHROME (PAUSED)**"
+                    state_desc = "Playback paused on DISPLAY=:0"
+                else:
+                    state_badge = f"ℹ️ **OPENED IN CHROME ({state})**"
+                    state_desc = "Window active on DISPLAY=:0"
+
+                md = (
+                    f"### 📺 YouTube Video Playback\n"
+                    f"- **Status:** {state_badge}\n"
+                    f"- **Option #{rank}:** [{title}]({url})\n"
+                    f"- **Channel:** *{channel}*\n"
+                    f"- **Display:** `DISPLAY=:0` (Google Chrome)\n"
+                    f"- **Note:** {state_desc}\n"
+                )
+                spoken = f"Now playing option #{rank}, '{title}' by {channel} on YouTube in Google Chrome."
+            else:
+                err_msg = res.get("message", f"Could not find any YouTube videos for '{query}'.")
+                md = f"⚠️ **YouTube Playback Failed**: {err_msg}"
+                spoken = f"Could not find or play YouTube video for '{query}'."
+
+            return CapabilityResult(
+                status=status,
+                capability_id=cap.id,
+                action_id=action_id,
+                data=res,
+                markdown_output=md,
+                spoken_summary=spoken,
+            )
+
+        elif action_id == "search":
+            query = params.get("query", "")
+            max_results = int(params.get("max_results", 5))
+            res = youtube_controller.search(query=query, max_results=max_results)
+            status = "ok" if res.get("status") == "ok" else "error"
+            summary = res.get("formatted_summary") or res.get("message", "")
+            clean_encoded = query.replace(" ", "+")
+            direct_url = f"https://www.youtube.com/results?search_query={clean_encoded}"
+            md = f"{summary}\n\n🔗 [YouTube Results Page]({direct_url})"
+            count = res.get("count", len(res.get("videos", [])))
+            spoken = f"Found {count} YouTube videos for '{query}'. Say 'Play option 1' or select any option to watch."
+
+            return CapabilityResult(
+                status=status,
+                capability_id=cap.id,
+                action_id=action_id,
+                data=res,
+                markdown_output=md,
+                spoken_summary=spoken,
+            )
+
+        elif action_id == "select_and_play":
+            index = int(params.get("index", 1))
+            res = youtube_controller.select_and_play(index=index, browser="chrome")
+            status = "ok" if res.get("status") == "ok" else "error"
+
+            if status == "ok":
+                state = res.get("state", "PLAYING_VERIFIED")
+                rank = res.get("rank", index)
+                title = res.get("title", "YouTube Video")
+                channel = res.get("channel", "YouTube")
+                url = res.get("url", "")
+                md = (
+                    f"### 📺 YouTube Playback Confirmed\n"
+                    f"- **Option #{rank}:** [{title}]({url})\n"
+                    f"- **Channel:** *{channel}*\n"
+                    f"- **State:** `{state}` on DISPLAY=:0\n"
+                )
+                spoken = f"Now playing option #{rank}, '{title}' on YouTube in Google Chrome."
+            else:
+                err_msg = res.get("message", "Could not select video.")
+                md = f"⚠️ **Selection Failed**: {err_msg}"
+                spoken = f"Could not play option {index}. {err_msg}"
+
+            return CapabilityResult(
+                status=status,
+                capability_id=cap.id,
+                action_id=action_id,
+                data=res,
+                markdown_output=md,
+                spoken_summary=spoken,
+            )
+
+        elif action_id == "pause":
+            res = youtube_controller.pause()
+            return CapabilityResult(
+                status="ok" if res.get("status") == "ok" else "error",
+                capability_id=cap.id,
+                action_id=action_id,
+                data=res,
+                markdown_output="⏸️ Paused YouTube video playback on DISPLAY=:0.",
+                spoken_summary="Paused YouTube playback.",
+            )
+
+        elif action_id == "resume":
+            res = youtube_controller.resume()
+            return CapabilityResult(
+                status="ok" if res.get("status") == "ok" else "error",
+                capability_id=cap.id,
+                action_id=action_id,
+                data=res,
+                markdown_output="▶️ Resumed YouTube video playback on DISPLAY=:0.",
+                spoken_summary="Resumed YouTube playback.",
+            )
+
+        return self._dispatch_generic(cap, request)
 
     def _dispatch_document_qa(self, cap: Any, request: CapabilityInvocationRequest) -> CapabilityResult:
         """Execute Document Question Answering hybrid search and RAG synthesis."""

@@ -77,7 +77,7 @@ def strip_command_noise(text: str) -> str:
     return cleaned or text.strip()
 
 MAX_TOOL_ROUNDS = 5  # Prevent infinite loops
-STREAM_HEARTBEAT_SECONDS = 2.0
+STREAM_HEARTBEAT_SECONDS = 5.0  # Raised from 2.0 → 5.0 to match desktop tool latency without false browser timeouts
 
 
 class JARVISBrain:
@@ -570,7 +570,7 @@ class JARVISBrain:
             from ai.capabilities.models import CapabilityInvocationRequest
             cap_router = get_capability_router()
             cap_match = cap_router.route(user_message, user_role=role)
-            if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "document-qa", "research-assistant")):
+            if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "youtube-controller", "document-qa", "research-assistant")):
                 yield {
                     "type": "start",
                     "request_id": request_id,
@@ -1009,7 +1009,7 @@ class JARVISBrain:
                 from ai.capabilities.models import CapabilityInvocationRequest
                 cap_router = get_capability_router()
                 cap_match = cap_router.route(user_message, user_role=role)
-                if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "document-qa", "research-assistant")):
+                if cap_match and (cap_match.capability_id.startswith("developer-cli:") or cap_match.capability_id.startswith("module:") or cap_match.capability_id in ("youtube-summarizer", "youtube-controller", "document-qa", "research-assistant")):
                     if on_progress:
                         try:
                             on_progress({"type": "progress", "stage": "capability_execution", "detail": f"Routing to {cap_match.capability_id}"})
@@ -1454,7 +1454,7 @@ class JARVISBrain:
                     call_id = tc.get("id") or f"call_{uuid.uuid4().hex}"
                     assistant_calls.append({"id": call_id, "type": "function", "function": {
                         "name": tool_name, "arguments": json.dumps(tool_args)}})
-                    tool_result = execute_agent_tool(tool_name, tool_args, advertised, role)
+                    tool_result = execute_agent_tool(tool_name, tool_args, advertised, role, on_progress=on_progress)
                     tools_used.append({"tool": tool_name, "args": tool_args,
                                        "result_preview": tool_result[:120]})
 

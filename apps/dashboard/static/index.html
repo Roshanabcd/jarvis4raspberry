@@ -1158,7 +1158,7 @@
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
           <button id="toggle-active-desktop-btn" class="btn dark" style="padding:4px 8px;font-size:0.75rem" onclick="toggleActiveDesktopDrawer()">🖥️ Active Mode</button>
           <button id="chat-ai-setup" class="btn dark" style="padding:4px 8px;font-size:0.75rem" onclick="showTab('integrations');document.getElementById('key-openrouter').focus()">Keys</button>
-          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;color:var(--text);background:var(--card-bg);padding:3px 8px;border-radius:4px;border:1px solid var(--card-border);cursor:pointer" title="Speak every final AI response aloud"><input type="checkbox" id="chat-auto-speak" checked> 🔊 Auto-Speak</label>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;color:var(--text);background:var(--card-bg);padding:3px 8px;border-radius:4px;border:1px solid var(--card-border);cursor:pointer;white-space:nowrap;flex-shrink:0" title="Speak every final AI response aloud"><input type="checkbox" id="chat-auto-speak" checked> 🔊 Auto-Speak</label>
           <button class="btn dark" style="padding:4px 8px;font-size:0.75rem" onclick="stopSpeech()">🔇 Mute</button>
           <button class="btn dark" style="padding:4px 8px;font-size:0.75rem" onclick="clearChat()">🗑️ Clear</button>
           <button id="cancel-chat-btn" class="btn warn" style="display:none;padding:4px 8px;font-size:0.75rem" onclick="cancelChat()">⏹️ Stop</button>
@@ -8111,7 +8111,7 @@ async function rollbackAgentCheckpoint() {
 
 // ─── Phase 6 & 9: Hybrid JARVIS Developer Center ────────────────
 async function loadDeveloperCenter() {
-  await Promise.all([
+  await Promise.allSettled([
     loadDeveloperStatus(),
     loadDeveloperGateway(),
     loadDeveloperAgents(),
@@ -8129,29 +8129,29 @@ async function loadDeveloperGateway() {
   const modelSel = document.getElementById('flm-model-select');
 
   try {
-    const gwPromise = fetch('/api/developer/gateway')
-      .then(r => r.json())
-      .then(data => {
-        const flm = data.freellmapi || {};
-        const clis = data.clis || {};
-        
-        if (badgeEl) {
-          if (flm.reachable) {
-            badgeEl.className = 'status-pill live';
-            badgeEl.textContent = 'ONLINE (PORT 3001)';
-            badgeEl.style.color = 'var(--green)';
-          } else if (flm.configured) {
-            badgeEl.className = 'status-pill';
-            badgeEl.textContent = 'CONFIGURED (OFFLINE)';
-            badgeEl.style.color = 'var(--warn)';
-          } else {
-            badgeEl.className = 'status-pill';
-            badgeEl.textContent = 'UNCONFIGURED';
-            badgeEl.style.color = 'var(--err)';
-          }
-        }
-        if (urlEl) urlEl.textContent = flm.gateway_url || 'http://localhost:3001/v1';
-        if (countEl) countEl.textContent = `${flm.model_count || 0} models`;
+    const res = await fetch('/api/developer/gateway');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const data = await res.json();
+    const flm = data.freellmapi || {};
+    const clis = data.clis || {};
+    
+    if (badgeEl) {
+      if (flm.reachable) {
+        badgeEl.className = 'status-pill live';
+        badgeEl.textContent = 'ONLINE (PORT 3001)';
+        badgeEl.style.color = 'var(--green)';
+      } else if (flm.configured) {
+        badgeEl.className = 'status-pill';
+        badgeEl.textContent = 'CONFIGURED (OFFLINE)';
+        badgeEl.style.color = 'var(--warn)';
+      } else {
+        badgeEl.className = 'status-pill';
+        badgeEl.textContent = 'UNCONFIGURED';
+        badgeEl.style.color = 'var(--err)';
+      }
+    }
+    if (urlEl) urlEl.textContent = flm.gateway_url || 'http://localhost:3001/v1';
+    if (countEl) countEl.textContent = `${flm.model_count || 0} models`;
 
         if (clisGrid) {
           const KNOWN_CLIS = ['antigravity', 'claude', 'codex', 'hermes', 'aider', 'opencode', 'cline'];
@@ -8193,35 +8193,34 @@ async function loadDeveloperGateway() {
             }).join('');
           }
         }
-      })
-      .catch(err => console.error('Developer gateway fetch error:', err));
+      } catch (e) {
+        console.error('Developer gateway fetch error:', e);
+      }
 
-    if (modelSel) {
-      fetch('/api/chat/providers')
-        .then(r => r.json())
-        .then(provData => {
-          const provList = Array.isArray(provData.providers) ? provData.providers : [];
-          const flmProv = provList.find(p => p.name === 'freellmapi');
-          if (flmProv && Array.isArray(flmProv.models) && flmProv.models.length > 0) {
-            const curVal = modelSel.value;
-            modelSel.innerHTML = '';
-            flmProv.models.forEach(m => {
-              const opt = document.createElement('option');
-              opt.value = m;
-              opt.textContent = m === 'auto' ? 'auto (Gateway Intelligent Router)' : m;
-              if (m === flmProv.model || m === curVal) opt.selected = true;
-              modelSel.appendChild(opt);
-            });
+      if (modelSel) {
+        try {
+          const provRes = await fetch('/api/chat/providers');
+          if (provRes.ok) {
+            const provData = await provRes.json();
+            const provList = Array.isArray(provData.providers) ? provData.providers : [];
+            const flmProv = provList.find(p => p.name === 'freellmapi');
+            if (flmProv && Array.isArray(flmProv.models) && flmProv.models.length > 0) {
+              const curVal = modelSel.value;
+              modelSel.innerHTML = '';
+              flmProv.models.forEach(m => {
+                const opt = document.createElement('option');
+                opt.value = m;
+                opt.textContent = m === 'auto' ? 'auto (Gateway Intelligent Router)' : m;
+                if (m === flmProv.model || m === curVal) opt.selected = true;
+                modelSel.appendChild(opt);
+              });
+            }
           }
-        })
-        .catch(err => console.error('Chat providers fetch error:', err));
+        } catch (err) {
+          console.error('Chat providers fetch error:', err);
+        }
+      }
     }
-
-    await gwPromise;
-  } catch (err) {
-    console.error('loadDeveloperGateway error:', err);
-  }
-}
 
 async function activateGatewayModel() {
   const modelSel = document.getElementById('flm-model-select');
@@ -10710,7 +10709,8 @@ async function toggleScreenMonitoring() {
     badge.className = 'badge live';
     badge.textContent = 'Monitoring ON';
   }
-  showTab('chat');
+  const heroCaption = document.getElementById('cc-caption');
+  if (heroCaption) heroCaption.textContent = 'Screen monitoring active (DISPLAY=:0)';
 
   async function fetchScreen() {
     try {

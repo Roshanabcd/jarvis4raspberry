@@ -88,6 +88,56 @@ class CapabilityRegistry:
                 ],
             ),
             Capability(
+                id="youtube-controller",
+                name="YouTube Media Controller",
+                category=CapabilityCategory.MEDIA_CONTENT,
+                tier="lightweight",
+                description="Search YouTube, stream/play videos in Google Chrome on DISPLAY=:0, and control media playback.",
+                route="/youtube",
+                target_tab="youtube",
+                keywords=["youtube", "play", "search youtube", "song", "music", "video", "play option", "pause", "resume"],
+                actions=[
+                    CapabilityAction(
+                        action_id="search_and_play",
+                        name="Search and Play YouTube Video",
+                        description="Search YouTube and immediately play option N (default option 1) in Google Chrome on DISPLAY=:0.",
+                        parameters=[
+                            CapabilityParameter(name="query", type="string", description="Song, artist, or video query", required=True),
+                            CapabilityParameter(name="option", type="int", description="Option number (default 1)", required=False, default=1),
+                        ],
+                    ),
+                    CapabilityAction(
+                        action_id="search",
+                        name="Search YouTube",
+                        description="Search YouTube videos and return numbered options without autoplaying.",
+                        parameters=[
+                            CapabilityParameter(name="query", type="string", description="Search query", required=True),
+                            CapabilityParameter(name="max_results", type="int", description="Max results", required=False, default=5),
+                        ],
+                    ),
+                    CapabilityAction(
+                        action_id="select_and_play",
+                        name="Select and Play Option",
+                        description="Select and play an option number from recent search results in Google Chrome.",
+                        parameters=[
+                            CapabilityParameter(name="index", type="int", description="Option index (1-based)", required=True),
+                        ],
+                    ),
+                    CapabilityAction(
+                        action_id="pause",
+                        name="Pause Playback",
+                        description="Pause currently playing YouTube video.",
+                        parameters=[],
+                    ),
+                    CapabilityAction(
+                        action_id="resume",
+                        name="Resume Playback",
+                        description="Resume currently playing YouTube video.",
+                        parameters=[],
+                    ),
+                ],
+            ),
+            Capability(
                 id="document-qa",
                 name="Document Question Answering",
                 category=CapabilityCategory.RESEARCH_KNOWLEDGE,

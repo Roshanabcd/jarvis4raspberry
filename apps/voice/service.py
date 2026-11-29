@@ -15,7 +15,7 @@ from typing import Any, Dict, Optional
 
 from apps.voice.audio_manager import AudioManager
 from apps.voice.conversation import ConversationManager
-from apps.voice.stt import SpeechToText
+from apps.voice.stt import SpeechToText, is_hallucinated_transcript
 from apps.voice.tts import TextToSpeech
 from apps.voice.wake_word import WakeWordDetector
 from apps.voice.voice_jobs import VoiceJob, VoiceJobManager, voice_job_mgr
@@ -390,7 +390,7 @@ class VoiceService:
 
             self.state = "PROCESSING"
             text = self.stt.transcribe(cmd_file)
-            if not text or not text.strip():
+            if not text or not text.strip() or is_hallucinated_transcript(text):
                 self.state = prev_state
                 return {"status": "empty", "transcribed": "", "message": "No audible speech recognized"}
 

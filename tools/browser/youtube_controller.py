@@ -417,7 +417,8 @@ class YouTubeController:
         # Verification step
         verify_res = self.verify_playback(video.video_id, timeout=5.0, attempt_unlock=autoplay, browser=browser)
 
-        if not verify_res.get("window_verified"):
+        window_ok = verify_res.get("window_verified") or verify_res.get("process_running")
+        if not window_ok:
             final_state = STATE_FAILED
         elif not autoplay:
             final_state = STATE_OPENED_PAUSED
@@ -430,7 +431,7 @@ class YouTubeController:
             session.state = final_state
             session.current_video = video
             session.active_index = video.rank - 1
-            session.playback_verified = verify_res.get("window_verified", False)
+            session.playback_verified = bool(window_ok)
 
         if final_state == STATE_PLAYING_VERIFIED:
             action_label = "Now playing"
@@ -610,16 +611,40 @@ class YouTubeController:
             "formatted_summary": summary,
         }
 
+    def search_and_play(
+        self,
+        query: str,
+        option: int = 1,
+        browser: str = "chrome",
+    ) -> Dict[str, Any]:
+        """Search YouTube for query and immediately play option N (1-based) in Google Chrome on DISPLAY=:0."""
+        clean_q = query.strip()
+        # Clean common prefixes/suffixes
+        clean_q = re.sub(r'^(?:open|find|search|play)\s+(?:a\s+|for\s+)?', '', clean_q, flags=re.I)
+        clean_q = re.sub(r'\s+(?:in|on)\s+youtube$', '', clean_q, flags=re.I).strip()
+        if not clean_q:
+            clean_q = query.strip()
+
+        # Run search with enough results for requested option
+        search_res = self.search(clean_q, max_results=max(5, option))
+        if search_res.get("status") != "ok" or not self._current_session or not self._current_session.videos:
+            return {
+                "status": "error",
+                "state": STATE_FAILED,
+                "message": search_res.get("message") or f"Could not find any YouTube videos for '{clean_q}'.",
+            }
+
+        # Select and play requested option
+        target_index = max(1, option)
+        total_videos = len(self._current_session.videos)
+        if target_index > total_videos:
+            target_index = 1  # Fallback to option 1 if requested option exceeds count
+
+        return self.select_and_play(index=target_index, browser=browser)
+
     def play_direct_query(self, query: str, browser: str = "chrome") -> Dict[str, Any]:
         """Convenience method: Search YouTube and immediately play the top organic video."""
-        search_res = self.search(query, max_results=3)
-        if search_res.get("status") == "ok" and self._current_session and self._current_session.videos:
-            top_video = self._current_session.videos[0]
-            return self.select_and_play(index=1, browser=browser)
-        return {
-            "status": "error",
-            "message": f"Could not find any YouTube videos for '{query}'.",
-        }
+        return self.search_and_play(query, option=1, browser=browser)
 
     def play_video_by_index(self, index: int, browser: str = "chrome") -> Dict[str, Any]:
         """Backwards compatibility alias for select_and_play."""
@@ -704,6 +729,37 @@ class YouTubeController:
             "volume_pct": self._player_volume_pct,
             "session": self._current_session.to_dict() if self._current_session else None,
         }
+
+    def get_video_info(self, url: str) -> Dict[str, Any]:
+        """Retrieve video metadata for a given YouTube URL or video ID."""
+        try:
+            from apps.youtube.url_parser import extract_video_id
+            from apps.youtube.metadata import YouTubeMetadataService
+            vid = extract_video_id(url)
+            meta_service = YouTubeMetadataService()
+            info = meta_service.fetch_metadata(vid)
+            return {
+                "video_id": info.video_id,
+                "url": info.url,
+                "title": info.title,
+                "channel": info.channel_title,
+                "duration_seconds": info.duration_seconds,
+                "duration_formatted": info.duration_formatted,
+                "description": info.description,
+                "thumbnail_url": info.thumbnail_url,
+            }
+        except Exception as e:
+            logger.warning(f"Could not retrieve full video metadata for {url}: {e}")
+            return {
+                "video_id": "",
+                "url": url,
+                "title": "YouTube Video",
+                "channel": "YouTube",
+                "duration_seconds": 0,
+                "duration_formatted": "N/A",
+                "description": "",
+                "thumbnail_url": "",
+            }
 
 
 youtube_controller = YouTubeController()
